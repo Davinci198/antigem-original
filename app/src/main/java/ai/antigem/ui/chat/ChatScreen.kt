@@ -153,6 +153,8 @@ import kotlinx.coroutines.withContext
 import ai.antigem.ui.cloud.cloudProjectsSection
 import ai.antigem.ui.components.hiddenWhileOffscreen
 import ai.antigem.i18n.L
+import ai.antigem.ui.components.LocalTalkBackOn
+import ai.antigem.ui.components.a11yMinTouchTarget
 
 enum class ScrollDirection { UP, DOWN }
 
@@ -309,6 +311,7 @@ private fun ChatJumpButton(
     ) {
         Surface(
             modifier = Modifier
+                .a11yMinTouchTarget(LocalTalkBackOn.current)
                 .size(38.dp)
                 .clip(CircleShape)
                 .clickable(role = Role.Button) { onJump(showUpArrow) },
@@ -2210,6 +2213,7 @@ fun ChatScreen(
                                 // before the chat starts a tap picks the project; after, it shows the agents' status
                                 Row(
                                     modifier = Modifier
+                                        .a11yMinTouchTarget(LocalTalkBackOn.current && (!isChatStarted || showStatusDot))
                                         .widthIn(max = 150.dp)
                                         .clip(RoundedCornerShape(50))
                                         .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
@@ -2232,6 +2236,7 @@ fun ChatScreen(
                                         // one slice per enabled agent (Antigravity, Claude Code, OpenCode)
                                         Box(
                                             modifier = Modifier
+                                                .a11yMinTouchTarget(LocalTalkBackOn.current)
                                                 .size(20.dp)
                                                 .clip(CircleShape)
                                                 .clickable(role = Role.Button) { statusMenuOpen = true }
@@ -2254,6 +2259,7 @@ fun ChatScreen(
                                         // the screen is kept on (work is running): a sun, tap it to see why
                                         Box(
                                             modifier = Modifier
+                                                .a11yMinTouchTarget(LocalTalkBackOn.current)
                                                 .size(20.dp)
                                                 .clip(CircleShape)
                                                 .clickable(role = Role.Button) { screenAwakeInfoOpen = true },
@@ -2363,6 +2369,7 @@ fun ChatScreen(
                             headerShortcuts.forEach { id ->
                                 Box(
                                     modifier = Modifier
+                                        .a11yMinTouchTarget(LocalTalkBackOn.current)
                                         .size(34.dp)
                                         .clip(CircleShape)
                                         .clickable(enabled = id != "more" || headerMenuConv != null, role = Role.Button) {
@@ -4171,6 +4178,7 @@ fun ChatScreen(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier
                                 .padding(top = 12.dp)
+                                .a11yMinTouchTarget(LocalTalkBackOn.current)
                                 .clip(RoundedCornerShape(10.dp))
                                 .clickable(role = Role.Button) {
                                     restoreSheetFor = action.message to cp
@@ -4815,7 +4823,7 @@ fun ChatToastBanner(
             Spacer(modifier = Modifier.width(8.dp))
             IconButton(
                 onClick = onDismiss,
-                modifier = Modifier.size(24.dp)
+                modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(24.dp)
             ) {
                 Icon(
                     imageVector = Icons.Outlined.Close,
