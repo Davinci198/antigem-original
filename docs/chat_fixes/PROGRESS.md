@@ -356,6 +356,15 @@ the Codex refresh after a reply asks 3 turns. Clients got `rpcSized` / `getSized
      `assistantMessage`. After: "same content 20, changed 0".
   Not tested: approval cards (Claude in Auto mode asked for none), the error case (would need stopping the phone's
   local server), Jarvis read chat (Jarvis off on this phone).
+- **"Loading earlier messages" stuck on a Claude chat over Connect to PC (2026-12-07):** the chat had 3 turns of
+  0 / 1.13 / 12.45 MB. Pages are whole turns (at least the newest), and `loadOlder` grew the budget by a fixed
+  500 KB from the start (1 MB, 1.5 MB…): the 1.13 MB turn fitted only past 13.6 MB, ~27 requests away, each sending the
+  12 MB turn again with nothing new; the screen then waited (no new rows). Codex (and OpenCode) grew their char target
+  the same way (a newest turn bigger than the target stopped every reload after its first request). Fix: the bridge's
+  paged `/history` also says `page_bytes` and `prev_turn_bytes` (opt-in fields, test added); Claude's next budget =
+  page + max(500 KB, turn before) (`nextPageBytes`; old bridge: the old step); Codex / OpenCode want at least
+  what the last full load brought + 400 K (`charsLoaded`). Needs the PC's bridge rebuilt (VS Code extension) for
+  chats over Connect to PC.
 - The debug traces used for these hunts (`CHAT_TRACE`, `list +Nms …`, `near top`, `keepInPlace`, `anchor …`,
   `tail handover`, `ChatPerf.traceFor` / `tracing`) were removed again before the commit (2026-12-07); the Phase 0
   `CHAT_PERF` open timing stays. To trace again: log the list's `layoutInfo` per change after an open, which branch the
