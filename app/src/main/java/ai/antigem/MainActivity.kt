@@ -570,6 +570,7 @@ class MainActivity : ComponentActivity() {
                                         .fillMaxSize()
                                         .graphicsLayer {
                                             val isVisible = currentViewMode == AppViewMode.CHAT
+                                            if (ai.antigem.ui.chat.ChatPerf.tracing()) android.util.Log.d("CHAT_TRACE", "chat layer: visible=$isVisible mode=$currentViewMode")
                                             alpha = if (isVisible) 1f else 0f
                                             translationX = if (isVisible) 0f else -20000f
                                         }

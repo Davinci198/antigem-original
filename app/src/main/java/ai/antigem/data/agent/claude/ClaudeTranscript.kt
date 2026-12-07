@@ -78,6 +78,8 @@ class ClaudeTranscript {
     private class SummaryTurn(val id: String, val text: String) : Turn()
 
     private class AssistantTurn(val id: String) : Turn() {
+        /** When this transcript made the reply (its time when no row of it carries one). */
+        val madeAt = System.currentTimeMillis()
         val parts = mutableListOf<Part>()
         val partByKey = HashMap<String, Part>()
         val blockCounts = HashMap<String, Int>()
@@ -874,7 +876,8 @@ class ClaudeTranscript {
                 role = MessageRole.USER,
                 content = turn.text,
                 attachments = turn.attachments,
-                stepIndex = turn.stepIndex,
+                // (no stepIndex: Claude's counter starts at the loaded page, so it would change with every page size and
+                // the same message would never look the same again; nothing reads it for Claude)
                 createdAt = turn.createdAt
             )
             is AssistantTurn -> assistantMessage(turn)
@@ -947,7 +950,9 @@ class ClaudeTranscript {
             toolCalls = toolCalls,
             isStreaming = turn.isStreaming,
             tokenUsage = if (turn.isStreaming) null else usage,
-            modelId = turn.model
+            modelId = turn.model,
+            // the reply's own time (its first row), the same on every load: not the moment the message object was made
+            createdAt = turn.firstAt ?: turn.madeAt
         )
     }
 
@@ -981,7 +986,7 @@ class ClaudeTranscript {
             output = shownOutput,
             exitCode = exitCode,
             durationMs = durationMs,
-            stepIndex = stepIndex,
+            // (no stepIndex, as for the prompts: an opened card is remembered by its tool id, which never changes)
             interactionType = "claude",
             questionnaire = if (name == "AskUserQuestion") questionnaireFrom(obj) else null,
             images = images,

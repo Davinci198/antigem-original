@@ -37,10 +37,25 @@ object ChatPerf {
 
     // ---- the open
 
+    /** A chat was opened in the last 6 s (for logs that are wanted only around an open). */
+    fun openedRecently(): Boolean = on && open?.let { System.nanoTime() - it.t0 < 6_000_000_000L } == true
+
+    /** Until when the chat list's moves are logged (an open, a jump button press: see [traceFor]). */
+    @Volatile private var traceUntil = 0L
+
+    /** Logs the chat list's moves for the next [ms] (debug builds). */
+    fun traceFor(ms: Long) {
+        if (on) traceUntil = android.os.SystemClock.uptimeMillis() + ms
+    }
+
+    fun tracing(): Boolean = on && android.os.SystemClock.uptimeMillis() < traceUntil
+
     /** The user opened chat [id] of [agent]. */
     fun tap(id: String, agent: String) {
         if (!on) return
         open = Open(id, agent, System.nanoTime())
+        // the chat screen's frame-by-frame trace (CHAT_TRACE) for the open
+        traceFor(4_000)
         Log.d(TAG, "[$agent $id] +0ms tap")
     }
 

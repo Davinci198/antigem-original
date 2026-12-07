@@ -177,7 +177,10 @@ private fun FollowTail(
 ) {
     // a jump to a prompt (prompt list / arrows) pauses following until the list is back at its end
     if (rows.isNotEmpty() && working && shouldAutoScroll() && !isUserDragging() && !PromptJumpHold.holds(listState)) {
-        SideEffect { listState.requestScrollToItem(rows.size) }
+        SideEffect {
+            if (ChatPerf.on && ChatPerf.openedRecently()) Log.d("CHAT_PERF", "follow end: scroll to ${rows.size}")
+            listState.requestScrollToItem(rows.size)
+        }
     }
 }
 
@@ -193,13 +196,14 @@ private const val MESSAGE_PACE_MS = 250L
  * arrives, at most [MESSAGE_PACE_MS] late.
  */
 private fun pacedMessages(
-    source: kotlinx.coroutines.flow.StateFlow<List<ChatMessage>>,
+    source: kotlinx.coroutines.flow.StateFlow<ChatViewModel.ScreenFeed>,
     slow: () -> Boolean
-): kotlinx.coroutines.flow.Flow<List<ChatMessage>> = kotlinx.coroutines.flow.channelFlow {
-    var sent: List<ChatMessage>? = null
+): kotlinx.coroutines.flow.Flow<ChatViewModel.ScreenFeed> = kotlinx.coroutines.flow.channelFlow {
+    var sent: ChatViewModel.ScreenFeed? = null
     var sentAt = 0L
     var timer: kotlinx.coroutines.Job? = null
-    suspend fun pass(list: List<ChatMessage>) {
+    suspend fun pass(list: ChatViewModel.ScreenFeed) {
+        if (ChatPerf.tracing()) Log.d("CHAT_TRACE", "screen gets ${list.messages.size} msgs of ${list.messages.lastOrNull()?.conversationId?.takeLast(6)} loading=${list.loading}")
         sent = list
         sentAt = android.os.SystemClock.uptimeMillis()
         send(list)
@@ -215,16 +219,20 @@ private fun pacedMessages(
             }
         }
     }
-    source.collect { list ->
+    source.collect { feed ->
         val last = sent
-        val urgent = last == null || !slow() || list.isEmpty() || last.isEmpty() || list.size < last.size ||
-            list.first().conversationId != last.first().conversationId
+        val list = feed.messages
+        val lastList = last?.messages
+        // (the loading flag changing passes at once too: it goes with its messages)
+        val urgent = last == null || lastList == null || !slow() || feed.loading != last.loading || list.isEmpty() ||
+            lastList.isEmpty() || list.size < lastList.size || list.first().conversationId != lastList.first().conversationId
         val wait = MESSAGE_PACE_MS - (android.os.SystemClock.uptimeMillis() - sentAt)
         if (urgent || wait <= 0) {
             timer?.cancel()
             timer = null
-            pass(list)
+            pass(feed)
         } else if (timer == null) {
+            if (ChatPerf.tracing()) Log.d("CHAT_TRACE", "screen update held back ${wait}ms (${list.size} msgs)")
             timer = launch {
                 delay(wait)
                 timer = null
@@ -287,25 +295,18 @@ private fun ChatFeedItem.messageIdOrNull(): String? = when (this) {
 }
 
 /**
- * The floating jump-to-top / jump-to-bottom button. It reads the scroll flags itself (shown, direction, at the top,
- * at the bottom), so while scrolling only the button redraws when they change, not the chat screen.
+ * The floating "jump to the newest message" button, centered above the input: shown whenever the list is not at its
+ * end (as in most chat apps). It reads that flag itself, so while scrolling only the button redraws when it flips.
  */
 @Composable
 private fun ChatJumpButton(
-    showScrollButton: () -> Boolean,
-    scrollDirection: () -> ScrollDirection,
-    isAtTop: () -> Boolean,
     isAtBottom: () -> Boolean,
     rowCount: Int,
     modifier: Modifier,
-    onJump: (toTop: Boolean) -> Unit
+    onJump: () -> Unit
 ) {
-    val showUpArrow = showScrollButton() && scrollDirection() == ScrollDirection.UP && !isAtTop()
-    val showDownArrow = showScrollButton() && scrollDirection() == ScrollDirection.DOWN && !isAtBottom()
-    val isVisible = (showUpArrow || showDownArrow) && rowCount > 2
-
     androidx.compose.animation.AnimatedVisibility(
-        visible = isVisible,
+        visible = !isAtBottom() && rowCount > 2,
         enter = fadeIn() + scaleIn(initialScale = 0.8f),
         exit = fadeOut() + scaleOut(targetScale = 0.8f),
         modifier = modifier
@@ -315,7 +316,7 @@ private fun ChatJumpButton(
                 .a11yMinTouchTarget(LocalTalkBackOn.current)
                 .size(38.dp)
                 .clip(CircleShape)
-                .clickable(role = Role.Button) { onJump(showUpArrow) },
+                .clickable(role = Role.Button) { onJump() },
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surface,
             tonalElevation = 6.dp,
@@ -327,10 +328,10 @@ private fun ChatJumpButton(
                 modifier = Modifier.fillMaxSize()
             ) {
                 Icon(
-                    imageVector = if (showUpArrow) Icons.Default.KeyboardArrowUp else Icons.Default.KeyboardArrowDown,
-                    contentDescription = if (showUpArrow) L.chat.screen.jumpToTop else L.chat.screen.jumpToBottom,
-                    tint = ClaudeTerracotta,
-                    modifier = Modifier.size(22.dp)
+                    imageVector = Icons.Default.ArrowDownward,
+                    contentDescription = L.chat.screen.jumpToBottom,
+                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+                    modifier = Modifier.size(20.dp)
                 )
             }
         }
@@ -489,9 +490,11 @@ fun ChatScreen(
     // streaming): the screen then takes message updates a few times a second instead of on every streamed word, so
     // scrolling through older messages stays smooth (see pacedMessages). Set further down, from the list's layout.
     val readingOlder = remember { mutableStateOf(false) }
-    val messagesSource = viewModel.messages
-    val messages by remember(messagesSource) { pacedMessages(messagesSource) { readingOlder.value } }
-        .collectAsState(initial = messagesSource.value)
+    // the messages and the loading flag come as one value (see ChatViewModel.screenFeed): never one without the other
+    val feedSource = viewModel.screenFeed
+    val screenFeedState = remember(feedSource) { pacedMessages(feedSource) { readingOlder.value } }
+        .collectAsState(initial = feedSource.value)
+    val messages by remember(screenFeedState) { derivedStateOf(referentialEqualityPolicy()) { screenFeedState.value.messages } }
     val artifacts by viewModel.artifacts.collectAsState()
     val selectedModelId by viewModel.selectedModelId.collectAsState()
     val availableModels by viewModel.availableModels.collectAsState()
@@ -1155,7 +1158,7 @@ fun ChatScreen(
     val terminatedToolDialogState by viewModel.terminatedToolDialog.collectAsState()
     val isConversationsLoading by viewModel.isConversationsLoading.collectAsState()
     val hasReceivedInitialSync by viewModel.hasReceivedInitialSync.collectAsState()
-    val isLoadingConversation by viewModel.isLoadingConversation.collectAsState()
+    val isLoadingConversation by remember(screenFeedState) { derivedStateOf { screenFeedState.value.loading } }
     val mcpServers by viewModel.mcpServers.collectAsState()
     val isMcpLoading by viewModel.isMcpLoading.collectAsState()
     val isMcpRefreshing by viewModel.isMcpRefreshing.collectAsState()
@@ -1299,9 +1302,25 @@ fun ChatScreen(
     // no rows for this chat yet (it was just opened): when every message is parsed already (coming back to it) they
     // are built right here, so there is never a frame without them; otherwise the loading view shows until they come
     val instantFeed = remember(feedInput, builtForThisChat == null) {
-        if (builtForThisChat == null && ChatFeedCache.allParsed(messages, rowTopId)) FeedSnapshot.build(feedInput) else null
+        // (only from this chat's own messages: right after a switch the list can still be the chat left, whose rows
+        // would show for a moment under this chat's header)
+        if (builtForThisChat == null && (messages.isEmpty() || messages.last().conversationId == convKey) &&
+            ChatFeedCache.allParsed(messages, rowTopId)) FeedSnapshot.build(feedInput) else null
     }
-    val feedSnapshot = builtForThisChat ?: instantFeed
+    // the rows this chat showed last: kept on screen while newer ones are built (the chat opened with its rows built here,
+    // then its agent's messages came as new objects before the first rows built in the background: with nothing to show
+    // the chat went blank for a few frames and every row came back, its footers fading in again). Only while it has
+    // messages: a chat emptied (rewound, cleared) shows no old rows.
+    val lastFeed = remember(convKey) { arrayOfNulls<FeedSnapshot>(1) }
+    val freshFeed = builtForThisChat ?: instantFeed
+    // (never an empty set: rows made while the list was briefly empty would be "kept" as a blank chat)
+    if (freshFeed != null && freshFeed.messages.isNotEmpty()) lastFeed[0] = freshFeed
+    val feedSnapshot = freshFeed ?: lastFeed[0]?.takeIf { messages.isNotEmpty() }
+    if (ChatPerf.on && freshFeed == null && feedSnapshot != null) SideEffect { Log.d("CHAT_PERF", "[$convKey] rows kept while newer ones build (was a blank flash)") }
+    if (ChatPerf.on && ChatPerf.tracing()) {
+        val src = when { builtForThisChat != null -> "built"; instantFeed != null -> "instant"; feedSnapshot != null -> "kept"; else -> "none" }
+        Log.d("CHAT_TRACE", "compose chat=${convKey.takeLast(6)} msgs=${messages.size} of ${messages.lastOrNull()?.conversationId?.takeLast(6)} rows=$src/${feedSnapshot?.rows?.size} loading=$isLoadingConversation drawer=${drawerState.currentValue}->${drawerState.targetValue}")
+    }
     /** The messages the rows on screen were made from (the live [messages] may be a frame ahead). */
     val rowMessages = feedSnapshot?.messages ?: emptyList()
     val feedNotReady = feedSnapshot == null && messages.isNotEmpty()
@@ -1312,33 +1331,60 @@ fun ChatScreen(
     // debug timing (CHAT_PERF): the first frame with rows of a chat just opened
     if (ChatPerf.on && feedItems.isNotEmpty()) SideEffect { ChatPerf.frame(convKey, feedItems.size) }
 
-    // Fresh LazyListState per conversation — restores saved position if returning, or initializes directly at bottom
+    // Fresh LazyListState per conversation, always at the end of the chat (no scroll position is remembered: a chat
+    // opened again holds only its newest part, so the newest message is the one place that is always there)
     val hasFeedItems = feedItems.isNotEmpty()
-    val initialSavedPos = remember(convKey) { ConversationScrollCache.get(convKey) }
     val listState = remember(convKey, hasFeedItems) {
-        val savedPos = ConversationScrollCache.get(convKey)
-        // back at the row that was first on screen (by its key); at the end when the list was there or that row is gone
-        val savedIndex = savedPos?.indexIn(feedItems)
-        if (savedPos != null && savedIndex != null) {
-            LazyListState(
-                firstVisibleItemIndex = savedIndex,
-                firstVisibleItemScrollOffset = savedPos.offset
-            )
-        } else {
-            val initialIdx = if (feedItems.isNotEmpty()) feedItems.size else 0
-            LazyListState(firstVisibleItemIndex = initialIdx)
-        }
+        LazyListState(firstVisibleItemIndex = if (feedItems.isNotEmpty()) feedItems.size else 0)
     }
 
     // rows came above while the loader row was on screen (a fling to the top): the row under it goes back where it was,
     // in the same layout pass as the new rows
-    feedWindow.anchorFor(feedItems)?.let { (index, offset) -> SideEffect { listState.requestScrollToItem(index, offset) } }
+    feedWindow.anchorFor(feedItems)?.let { (index, offset) -> SideEffect {
+        if (ChatPerf.on) Log.d("CHAT_PERF", "[$convKey] anchor scroll to $index/$offset")
+        listState.requestScrollToItem(index, offset)
+    } }
+    // debug timing (CHAT_PERF): what moves the list in the first seconds after a chat opens: a scroll (first row or its
+    // offset change), rows changing (the same first row, the end moves) or the visible area (viewport) changing size
+    if (ChatPerf.on) LaunchedEffect(listState) {
+        val t0 = android.os.SystemClock.uptimeMillis()
+        ChatPerf.traceFor(6_000)
+        snapshotFlow {
+            val li = listState.layoutInfo
+            val firstItem = li.visibleItemsInfo.firstOrNull()
+            val lastItem = li.visibleItemsInfo.lastOrNull()
+            "first=${listState.firstVisibleItemIndex}/${listState.firstVisibleItemScrollOffset} key=${firstItem?.key} " +
+                "firstTop=${firstItem?.offset} total=${li.totalItemsCount} viewport=${li.viewportStartOffset}..${li.viewportEndOffset} " +
+                "last=${lastItem?.index} lastEnd=${lastItem?.let { it.offset + it.size }} scrolling=${listState.isScrollInProgress} " +
+                "end=[${li.visibleItemsInfo.joinToString(" ") { "${it.index}:${it.key.toString().take(14)}…${it.key.toString().takeLast(4)}:${it.size}" }}]"
+        }.collect { s ->
+            val ms = android.os.SystemClock.uptimeMillis() - t0
+            if (ChatPerf.tracing()) Log.d("CHAT_PERF", "[$convKey] list +${ms}ms $s")
+        }
+    }
     // older rows are built before the user reaches them: when the list is within PREFETCH_ROWS of its top
     val windowMessages by rememberUpdatedState(messages)
     LaunchedEffect(listState, feedWindow) {
         val chatId = convKey
+        // older rows were asked for at this row count: none more is asked for until they came (the count changed), the
+        // list left the top part, or [FeedWindow.ASK_AGAIN_MS] passed. A fling to the top scrolls through many positions
+        // while one page loads; each asking again stacked page on page (Antigravity restarted its stream each time)
+        var askedAtTotal = -1
+        var askedAt = 0L
         snapshotFlow { listState.firstVisibleItemIndex to listState.layoutInfo.totalItemsCount }.collect { (first, total) ->
-            if (total == 0 || first > FeedWindow.PREFETCH_ROWS) return@collect
+            if (total == 0 || first > FeedWindow.PREFETCH_ROWS) {
+                askedAtTotal = -1
+                return@collect
+            }
+            val now = android.os.SystemClock.uptimeMillis()
+            if (total == askedAtTotal && now - askedAt < FeedWindow.ASK_AGAIN_MS) {
+                // still waiting: if the list reached its top meanwhile, the row under the loader goes back in place
+                feedWindow.keepInPlace(listState)
+                return@collect
+            }
+            askedAtTotal = total
+            askedAt = now
+            if (ChatPerf.tracing()) Log.d("CHAT_PERF", "near top: first=$first total=$total window above=${feedWindow.hasAbove} agent older=${viewModel.hasOlderToLoad(chatId)}")
             if (feedWindow.hasAbove) feedWindow.loadEarlier(windowMessages, listState)
             else if (viewModel.hasOlderToLoad(chatId)) {
                 // every loaded message has rows: the agent loads the next older part
@@ -1365,11 +1411,8 @@ fun ChatScreen(
     }
     val isAtBottom by isAtBottomState
 
-    // The rows, the list and "at bottom" as they are right now, for actions that run on a tap (opening a link, a Jarvis
-    // card, editing a prompt): read when tapped, so those actions are made once and don't change on every update
-    val linkRows by rememberUpdatedState(feedItems)
-    val linkListState by rememberUpdatedState(listState)
-    val linkAtBottomState by rememberUpdatedState(isAtBottomState)
+    // The rows' messages as they are right now, for an action that runs on a tap (editing a prompt): read when tapped,
+    // so that action is made once and doesn't change on every update
     val latestRowMessages by rememberUpdatedState(rowMessages)
 
     // C: is any row of the newest message on screen? While none is, message updates are paced (see readingOlder)
@@ -1382,15 +1425,7 @@ fun ChatScreen(
         }.collect { readingOlder.value = it }
     }
 
-    val isAtTop by remember(listState) {
-        derivedStateOf {
-            listState.firstVisibleItemIndex == 0 && listState.firstVisibleItemScrollOffset == 0
-        }
-    }
-
-    var scrollDirection by remember { mutableStateOf(ScrollDirection.DOWN) }
-    var showScrollButton by remember { mutableStateOf(false) }
-    var shouldAutoScroll by remember(convKey) { mutableStateOf(initialSavedPos?.isNearBottom ?: true) }
+    var shouldAutoScroll by remember(convKey) { mutableStateOf(true) }
     var isUserDragging by remember { mutableStateOf(false) }
 
     val density = LocalDensity.current
@@ -1474,16 +1509,12 @@ fun ChatScreen(
             Triple(listState.isScrollInProgress, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset)
         }.collect { (isScrolling, currentIndex, currentOffset) ->
             if (isScrolling && !isKeyboardAnimating) {
-                showScrollButton = true
                 val newDir = if (currentIndex < prevIdx || (currentIndex == prevIdx && currentOffset < prevOff)) {
                     ScrollDirection.UP
                 } else if (currentIndex > prevIdx || (currentIndex == prevIdx && currentOffset > prevOff)) {
                     ScrollDirection.DOWN
                 } else null
 
-                if (newDir != null && newDir != scrollDirection) {
-                    scrollDirection = newDir
-                }
                 // ONLY disable auto-scroll if the USER is actively dragging/swiping upwards; with TalkBack on, any upward
                 // scroll is the user's (TalkBack moves the list without a drag; following the tail only scrolls down)
                 if ((isUserDragging || talkBackScrolls) && newDir == ScrollDirection.UP) {
@@ -1501,24 +1532,6 @@ fun ChatScreen(
         snapshotFlow { isAtBottomState.value }.collect { atBottom ->
             if (atBottom) {
                 shouldAutoScroll = true
-            }
-        }
-    }
-
-    // Hide scroll button after scroll stops (a new scroll cancels the wait, as before)
-    LaunchedEffect(listState) {
-        snapshotFlow { listState.isScrollInProgress }.collectLatest { scrolling ->
-            if (!scrolling && showScrollButton) {
-                delay(4000)
-                showScrollButton = false
-            }
-        }
-    }
-
-    DisposableEffect(convKey) {
-        onDispose {
-            if (convKey != "empty" && feedItems.isNotEmpty()) {
-                ConversationScrollCache.save(convKey, listState, isAtBottom)
             }
         }
     }
@@ -1713,9 +1726,6 @@ fun ChatScreen(
         { targetId ->
             val currentId = currentConv?.id
             if (!currentId.isNullOrBlank() && !currentId.equals(targetId, ignoreCase = true)) {
-                if (linkRows.isNotEmpty()) {
-                    ConversationScrollCache.save(currentId, linkListState, linkAtBottomState.value)
-                }
                 ai.antigem.ui.components.ChatViewStash.save(currentId, linkOpenGroups.keys.toSet())
                 conversationBackStack.add(currentId)
             }
@@ -1728,10 +1738,6 @@ fun ChatScreen(
             // Jarvis chats are not in `conversations` (listed apart, under Jarvis) but are valid places to go back to
             if (conversations.isEmpty() || conversations.any { it.id.equals(prevId, ignoreCase = true) } ||
                 jarvisConversations.any { it.id.equals(prevId, ignoreCase = true) } || prevId in jarvisManagers.keys) {
-                val currentId = currentConv?.id
-                if (!currentId.isNullOrBlank() && feedItems.isNotEmpty()) {
-                    ConversationScrollCache.save(currentId, listState, isAtBottom)
-                }
                 viewModel.selectConversation(prevId)
                 break
             }
@@ -1814,9 +1820,6 @@ fun ChatScreen(
                 if (target != null) {
                     val currentId = currentConv?.id
                     if (!currentId.isNullOrBlank() && !currentId.equals(target.id, ignoreCase = true)) {
-                        if (linkRows.isNotEmpty()) {
-                            ConversationScrollCache.save(currentId, linkListState, linkAtBottomState.value)
-                        }
                         ai.antigem.ui.components.ChatViewStash.save(currentId, linkOpenGroups.keys.toSet())
                         conversationBackStack.add(currentId)
                     }
@@ -1838,10 +1841,6 @@ fun ChatScreen(
                     }
                     if (kind != null) {
                         currentConv?.id?.takeIf { it.isNotBlank() }?.let { currentId ->
-                            // going back lands where the card was tapped, not at the end of the chat
-                            if (linkRows.isNotEmpty()) {
-                                ConversationScrollCache.save(currentId, linkListState, linkAtBottomState.value)
-                            }
                             ai.antigem.ui.components.ChatViewStash.save(currentId, linkOpenGroups.keys.toSet())
                             conversationBackStack.add(currentId)
                         }
@@ -1898,10 +1897,6 @@ fun ChatScreen(
                 jarvisEnabled = jarvisEnabled,
                 jarvisConversations = jarvisConversations,
                 onNewJarvisChat = { agent ->
-                    val currentId = currentConv?.id
-                    if (!currentId.isNullOrBlank() && feedItems.isNotEmpty()) {
-                        ConversationScrollCache.save(currentId, listState, isAtBottom)
-                    }
                     conversationBackStack.clear()
                     val problem = ai.antigem.data.jarvis.JarvisController.startTextChat(agent)
                     if (problem != null) android.widget.Toast.makeText(context, problem, android.widget.Toast.LENGTH_LONG).show()
@@ -1923,25 +1918,17 @@ fun ChatScreen(
                 isOpen = drawerState.isOpen || drawerState.targetValue == DrawerValue.Open,
                 onSelectConversation = { id ->
                     Log.d("CHAT_OPEN_DEBUG", "🎯 [ChatScreen] User selected conversation: id=$id")
-                    val currentId = currentConv?.id
-                    if (!currentId.isNullOrBlank() && feedItems.isNotEmpty()) {
-                        ConversationScrollCache.save(currentId, listState, isAtBottom)
-                    }
                     conversationBackStack.clear()
                     viewModel.selectConversation(id)
                     scope.launch { drawerState.close() }
                 },
                 onNewChat = {
-                    val currentId = currentConv?.id
-                    if (!currentId.isNullOrBlank() && feedItems.isNotEmpty()) {
-                        ConversationScrollCache.save(currentId, listState, isAtBottom)
-                    }
                     conversationBackStack.clear()
                     viewModel.startNewChat()
                     scope.launch { drawerState.close() }
                 },
                 onDeleteConversation = { id ->
-                    ConversationScrollCache.clear(id)
+                    FeedWindow.forget(id)
                     conversationBackStack.removeAll { it.equals(id, ignoreCase = true) }
                     viewModel.deleteConversation(id)
                 },
@@ -2429,10 +2416,6 @@ fun ChatScreen(
                                                 "more" -> chatMenuOpen = true
                                                 "newchat" -> {
                                                     // same as the sidebar's New chat
-                                                    val currentId = currentConv?.id
-                                                    if (!currentId.isNullOrBlank() && feedItems.isNotEmpty()) {
-                                                        ConversationScrollCache.save(currentId, listState, isAtBottom)
-                                                    }
                                                     conversationBackStack.clear()
                                                     viewModel.startNewChat()
                                                 }
@@ -2501,7 +2484,7 @@ fun ChatScreen(
                                             viewModel.forkConversation(forkId)
                                         },
                                         onDeleteConversation = { deleteId ->
-                                            ConversationScrollCache.clear(deleteId)
+                                            FeedWindow.forget(deleteId)
                                             conversationBackStack.removeAll { it.equals(deleteId, ignoreCase = true) }
                                             viewModel.deleteConversation(deleteId)
                                         }
@@ -2609,6 +2592,7 @@ fun ChatScreen(
                     Log.d("CHAT_OPEN_DEBUG", "🖥️ [ChatScreen Render] convId=${currentConv?.id}, title='${currentConv?.title}', isLoading=$isLoadingConversation, isExisting=$isExistingChat, msgCount=${messages.size}, error=$conversationError, isServerStopped=$isServerStopped")
 
                     if (isAgyChat && isServerStopped && messages.isEmpty()) {
+                        if (ChatPerf.tracing()) Log.d("CHAT_TRACE", "area: server stopped")
                         BoxWithConstraints(
                             modifier = Modifier.fillMaxSize()
                         ) {
@@ -2644,6 +2628,7 @@ fun ChatScreen(
                             }
                         }
                     } else if (isAgyChat && isServerInitializing && messages.isEmpty()) {
+                        if (ChatPerf.tracing()) Log.d("CHAT_TRACE", "area: server starting")
                         if (isFreshNewChat && enabledAgents.size > 1) {
                             // a new chat keeps its agent picker while Antigravity starts (Claude can be picked and used
                             // meanwhile); before, the whole view was replaced and the picker vanished until the hub was up
@@ -2676,6 +2661,7 @@ fun ChatScreen(
                             ai.antigem.ui.components.EngineWarmingUpView()
                         }
                     } else if (!conversationError.isNullOrBlank() && messages.isEmpty() && (isExistingConversation || currentConv != null) && !agyMissingHere) {
+                        if (ChatPerf.tracing()) Log.d("CHAT_TRACE", "area: error")
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -2729,9 +2715,11 @@ fun ChatScreen(
                             }
                         }
                     } else if (isExistingChat) {
+                        if (ChatPerf.tracing()) Log.d("CHAT_TRACE", "area: loading view (msgs=${messages.size} rows=${feedItems.size})")
                         // an empty area first: rows that come within 150 ms (most opens) never flash the skeleton
                         ai.antigem.ui.components.ConversationLoadingSkeleton(appearAfterMs = 150)
                     } else if (messages.isEmpty() && voiceCallItems.isEmpty()) {
+                        if (ChatPerf.tracing()) Log.d("CHAT_TRACE", "area: empty new-chat view")
                         BoxWithConstraints(
                             modifier = Modifier.fillMaxSize()
                         ) {
@@ -2883,6 +2871,7 @@ fun ChatScreen(
                             }
                         }
                     } else {
+                        if (ChatPerf.tracing()) Log.d("CHAT_TRACE", "area: list (rows=${feedItems.size})")
                         val currentDensity = androidx.compose.ui.platform.LocalDensity.current
                         // messages keep Android's font size × the chat slider: the app text size is taken back out
                         val appFontScale = ai.antigem.theme.LocalAppFontScale.current
@@ -2935,7 +2924,12 @@ fun ChatScreen(
                                 ) {
                                 LazyColumn(
                                     state = listState,
-                                    modifier = Modifier.fillMaxSize().then(chatBounce.modifier),
+                                    modifier = Modifier.fillMaxSize().then(chatBounce.modifier).then(
+                                        if (ChatPerf.on) Modifier.drawWithContent {
+                                            drawContent()
+                                            if (ChatPerf.tracing()) Log.d("CHAT_TRACE", "draw list: on screen ${listState.layoutInfo.visibleItemsInfo.size} rows, first ${listState.firstVisibleItemIndex}, total ${listState.layoutInfo.totalItemsCount}")
+                                        } else Modifier
+                                    ),
                                     contentPadding = PaddingValues(top = 8.dp, bottom = 12.dp),
                                     userScrollEnabled = chatBounce.userScrollEnabled,
                                     overscrollEffect = chatBounce.overscrollEffect
@@ -3145,26 +3139,17 @@ fun ChatScreen(
                         }
                     }
 
-                    // Floating Scroll Up / Scroll Down Button (Instant Movement). It reads the scroll flags itself, so only
-                    // the button redraws when they change, not this whole area (see ChatJumpButton)
+                    // Floating jump-to-newest button (instant), centered above the input while the list is not at its
+                    // end. It reads that flag itself, so only the button redraws when it flips, not this whole area
                     ChatJumpButton(
-                        showScrollButton = { showScrollButton },
-                        scrollDirection = { scrollDirection },
-                        isAtTop = { isAtTop },
                         isAtBottom = { isAtBottom },
                         rowCount = feedItems.size,
                         modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(end = 16.dp, bottom = 12.dp),
-                        onJump = { toTop ->
-                            showScrollButton = false
-                            scope.launch {
-                                if (toTop) {
-                                    listState.scrollToItem(0)
-                                } else {
-                                    listState.scrollToItem(feedItems.size)
-                                }
-                            }
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 12.dp),
+                        onJump = {
+                            if (ChatPerf.on) { ChatPerf.traceFor(15_000); Log.d("CHAT_PERF", "jump button: to the end") }
+                            scope.launch { listState.scrollToItem(feedItems.size) }
                         }
                     )
 

@@ -34,9 +34,15 @@ internal object ChatTails {
     private const val KEPT_IN_MEMORY = 6
     private const val KEPT_ON_DISK = 8
     private const val DISK_BYTES = 2L shl 20
-    /** A chat's file holds whole turns up to this many chars; its newest turn alone up to [FILE_MAX_CHARS]. */
-    private const val FILE_CHARS = 512 shl 10
+    /**
+     * A chat's file holds whole turns up to this many chars (its newest turn alone up to [FILE_MAX_CHARS]). Kept about
+     * as big as an agent's first page: after an app start the file's messages are parsed before they show, and a bigger
+     * file (a Claude chat once had 31 messages here against Claude's own 13) made that first open slower, not faster.
+     */
+    private const val FILE_CHARS = 160 shl 10
     private const val FILE_MAX_CHARS = 1 shl 20
+    /** How long a chat whose agent said "done loading" still waits for that agent's messages before it counts as empty. */
+    private const val GRACE_MS = 800L
 
     private val UNSAFE = Regex("[^A-Za-z0-9._-]")
 
@@ -73,6 +79,11 @@ internal object ChatTails {
     /** The agent's message → the kept one with the same content, shown instead (its rows are parsed already). */
     private var subst: java.util.IdentityHashMap<ChatMessage, ChatMessage>? = null
     private var loadingNow = false
+    /** The open chat's agent was seen loading it, and when it said done (0: not yet); see [pick]. */
+    private var sawLoadingOpen = false
+    private var loadEndedAt = 0L
+    @Volatile private var waitingNow = false
+    private val main = CoroutineScope(SupervisorJob() + Dispatchers.Main)
 
     private val _version = MutableStateFlow(0)
     /** Bumped when a tail read from disk is to be shown: the screen's messages are picked again. */
@@ -96,8 +107,22 @@ internal object ChatTails {
         val id = chatId?.takeIf { agent != null && agent != AgentKind.LOCAL }
         onChat(id, agent)
         loadingNow = loading
-        if (id == null) return msgs
+        if (id == null) {
+            waitingNow = false
+            return msgs
+        }
+        // the agent's "done loading" can arrive before its messages (two separate updates): until the messages come, or
+        // [GRACE_MS] after it said done, the chat still counts as loading (its kept tail stays; no empty chat flashes)
+        val now = android.os.SystemClock.uptimeMillis()
+        if (loading) {
+            sawLoadingOpen = true
+            loadEndedAt = 0L
+        } else if (sawLoadingOpen && loadEndedAt == 0L) {
+            loadEndedAt = now
+            recheckAfter(GRACE_MS)
+        }
         if (msgs.isNotEmpty() && msgs.last().conversationId == id) {
+            waitingNow = false
             val s = showing
             if (s != null && loading && msgs.none { it.id in s.ids }) {
                 // the agent has only what was sent while it loads the chat (a prompt), not its history yet: shown
@@ -112,16 +137,32 @@ internal object ChatTails {
             }
             return merged(msgs)
         }
+        val waiting = lastSeen == null && sawLoadingOpen && (loading || now - loadEndedAt < GRACE_MS)
+        waitingNow = waiting
         val s = showing ?: return msgs
         if (loading) {
             s.sawLoading = true
-        } else if (s.sawLoading) {
-            // its load ended with nothing (an empty chat, an error): what the agent has
+        } else if (s.sawLoading && !waiting) {
+            // its load ended with nothing (an empty chat, an error) and no messages came after it: what the agent has
             showing = null
             mergeFrom = null
             return msgs
         }
         return s.messages
+    }
+
+    /**
+     * True while chat [chatId] (the one on screen) waits for its agent's messages: still loading, or done loading but its
+     * messages have not come yet (see [GRACE_MS]). The screen shows it as loading meanwhile.
+     */
+    fun awaitingAgent(chatId: String?): Boolean = chatId != null && chatId == openId && waitingNow
+
+    /** The open chat is looked at again after [ms] (its agent may have said "done" and sent nothing). */
+    private fun recheckAfter(ms: Long) {
+        main.launch {
+            kotlinx.coroutines.delay(ms)
+            _version.value++
+        }
     }
 
     /** Another chat is on screen: the one left is kept; the new one shows its kept tail (from memory, or read from disk). */
@@ -134,6 +175,9 @@ internal object ChatTails {
         openId = id
         openAgent = agent
         lastSeen = null
+        sawLoadingOpen = false
+        loadEndedAt = 0L
+        waitingNow = false
         showing = null
         mergeFrom = null
         subst = null
@@ -180,11 +224,48 @@ internal object ChatTails {
                 if (k !== m && k == m) map[m] = k
             }
             subst = map.takeIf { it.isNotEmpty() }
+            if (ChatPerf.on) {
+                val changed = msgs.filter { m -> byId[m.id]?.let { it !== m && it != m } == true }
+                android.util.Log.d("CHAT_PERF", "tail handover: agent ${msgs.size} msgs, kept ${kept.size}, same content ${map.size}, " +
+                    "same id but changed ${changed.size}" + changed.take(3).joinToString("") { m -> " | ${m.id.takeLast(8)}: ${diffOf(byId.getValue(m.id), m)}" })
+            }
         }
         val s = subst ?: return msgs
         var any = false
         val out = msgs.map { m -> s[m]?.also { any = true } ?: m }
         return if (any) out else msgs
+    }
+
+    /** Debug log: which fields of a kept message [a] and the agent's [b] differ (tool calls: which of their fields). */
+    private fun diffOf(a: ChatMessage, b: ChatMessage): String {
+        val out = ArrayList<String>()
+        if (a.content != b.content) out += "content(${a.content.length}/${b.content.length})"
+        if (a.thoughtText != b.thoughtText) out += "thought"
+        if (a.thoughtDurationMs != b.thoughtDurationMs) out += "thoughtMs"
+        if (a.isStreaming != b.isStreaming) out += "streaming"
+        if (a.tokenUsage != b.tokenUsage) out += "tokens"
+        if (a.rawPayload != b.rawPayload) out += "rawPayload"
+        if (a.rawContent != b.rawContent) out += "rawContent"
+        if (a.createdAt != b.createdAt) out += "createdAt(${b.createdAt - a.createdAt}ms)"
+        if (a.modelId != b.modelId) out += "model"
+        if (a.attachments != b.attachments) out += "attachments"
+        if (a.stepIndex != b.stepIndex) out += "stepIndex"
+        if (a.toolCalls != b.toolCalls) {
+            if (a.toolCalls.size != b.toolCalls.size) out += "tools(${a.toolCalls.size}/${b.toolCalls.size})"
+            else a.toolCalls.zip(b.toolCalls).firstOrNull { (x, y) -> x != y }?.let { (x, y) ->
+                val f = ArrayList<String>()
+                if (x.id != y.id) f += "id"
+                if (x.output != y.output) f += "output(${x.output.length}/${y.output.length})"
+                if (x.status != y.status) f += "status"
+                if (x.command != y.command) f += "command"
+                if (x.durationMs != y.durationMs) f += "duration"
+                if (x.detailPending != y.detailPending) f += "detailPending"
+                if (x.images != y.images) f += "images"
+                if (x.exitCode != y.exitCode) f += "exit"
+                out += "tool[" + f.joinToString(",").ifEmpty { "other" } + "]"
+            }
+        }
+        return out.joinToString(",").ifEmpty { "other" }
     }
 
     /** The app went to the background: the open chat's tail is written (Android may end the process meanwhile). */

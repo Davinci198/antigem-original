@@ -37,6 +37,8 @@ internal object FeedWindow {
     const val START_MESSAGES = 30
     const val MORE_MESSAGES = 40
     const val PREFETCH_ROWS = 40
+    /** Older rows asked for and not come after this long (the agent had nothing, a load failed): asked for again. */
+    const val ASK_AGAIN_MS = 5_000L
     /** How long the end of an idle chat is on screen before its rows and messages go back to its newest part. */
     const val TRIM_AFTER_MS = 20_000L
 
@@ -47,7 +49,7 @@ internal object FeedWindow {
     private val saved = ConcurrentHashMap<String, Any>()
     private object Whole
 
-    /** The window of chat [convKey], starting where it was left (its scroll position, saved by index, needs the same rows). */
+    /** The window of chat [convKey], starting where it was left (or where its kept tail starts, see [startAt]). */
     fun stateFor(convKey: String): FeedWindowState {
         val last = saved[convKey]
         return FeedWindowState(convKey, chosen = last != null, topId = last as? String)
@@ -67,12 +69,12 @@ internal object FeedWindow {
         current?.takeIf { it.convKey == convKey }?.startAt(topId)
     }
 
-    /** Forgets chat [convKey]'s window (its saved scroll position was cleared). */
+    /** Forgets chat [convKey]'s window (the chat was deleted). */
     fun forget(convKey: String) {
         saved.remove(convKey)
     }
 
-    /** Forgets every chat's window (the scroll positions they go with were cleared too). */
+    /** Forgets every chat's window. */
     fun clear() = saved.clear()
 
     /**
@@ -128,6 +130,7 @@ internal class FeedWindowState(val convKey: String, private var chosen: Boolean,
     /** Moves the start [FeedWindow.MORE_MESSAGES] messages up (the list came near its top). */
     fun loadEarlier(messages: List<ChatMessage>, listState: LazyListState) {
         val top = topId ?: return
+        if (ChatPerf.tracing()) android.util.Log.d("CHAT_PERF", "window loadEarlier from ${messages.indexOfFirst { it.id == top }} of ${messages.size}")
         val index = messages.indexOfFirst { it.id == top }
         if (index < 0) return
         val start = if (index == 0) 0 else FeedWindow.startIndex(messages, index, FeedWindow.MORE_MESSAGES)
@@ -143,7 +146,12 @@ internal class FeedWindowState(val convKey: String, private var chosen: Boolean,
      */
     fun keepInPlace(listState: LazyListState) {
         val visible = listState.layoutInfo.visibleItemsInfo
-        if (visible.firstOrNull()?.index == 0 && visible.size > 1) anchor = Anchor(visible[1].key, visible[1].offset)
+        if (visible.firstOrNull()?.index == 0) {
+            // a message's row, never a divider: a day's divider moves up with older rows of the same day, so it would be
+            // right under the loader again, the list never put back, and every older page loaded one after another
+            visible.drop(1).firstOrNull { (it.key as? String)?.startsWith("divider_") != true }?.let { anchor = Anchor(it.key, it.offset) }
+        }
+        if (ChatPerf.tracing()) android.util.Log.d("CHAT_PERF", "keepInPlace: first=${visible.firstOrNull()?.index} anchor=${anchor?.key}/${anchor?.offset}")
     }
 
     /**
@@ -169,7 +177,10 @@ internal class FeedWindowState(val convKey: String, private var chosen: Boolean,
         val a = anchor ?: return null
         val index = rows.indexOfFirst { it.key == a.key }
         // the rows were not built yet: keep waiting (they come with a later list)
-        if (index < 0 || rows.firstOrNull() === ChatFeedItem.OlderLoader && index == 1) return null
+        if (index < 0 || rows.firstOrNull() === ChatFeedItem.OlderLoader && index == 1) {
+            if (ChatPerf.tracing()) android.util.Log.d("CHAT_PERF", "anchor waits: key=${a.key} index=$index rows=${rows.size} first=${rows.firstOrNull()?.key}")
+            return null
+        }
         anchor = null
         return index to -a.offset
     }

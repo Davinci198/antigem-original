@@ -265,6 +265,63 @@ the Codex refresh after a reply asks 3 turns. Clients got `rpcSized` / `getSized
   `hasOlderMessages`, true while a tail shows). A prompt sent while the agent still loads the chat (its list then holds
   only that prompt, none of the tail's ids) is shown under the tail until the history comes or the load ends, instead
   of replacing it; that list is not kept as the chat's tail.
+- **Phone test 2026-12-07 (user: "it opens then moves a little up and down"):** cause found with a new debug log
+  (`CHAT_PERF … list +Nms first=… firstTop=… lastEnd=… end=[index:key:height …]`, every change of the list's layout
+  for 6 s after an open; also `follow end`, `anchor scroll`, `tail handover … same content N, changed M | fields`). A
+  long prompt's bubble learned that its text is cut (6 lines) only from `onTextLayout`, so its "Show more" toggle came a
+  frame later: the prompt row grew 540 → 637 px after the first frame, everything under it moved down, then the end
+  pin pulled it back up. Old behaviour (any long prompt row drawn for the first time, also while scrolling), more
+  visible now that chats show earlier. Fix: `MessageBubble` places text + toggle with a `Layout` that reads the
+  overflow while measuring the text (same layout pass). After it, 5 opens (Codex ×2, OpenCode, Claude, Antigravity /
+  dsh): first row and its offset unchanged through the handover, end stays at the bottom.
+- **Jump to top removed, anchor fixed (2026-12-07, phone-tested):** one press of the old ↑ button (or a fling to the
+  top) loaded every older page one after another: `keepInPlace` anchored the row under the loader, which was the day
+  divider (`divider_day_…`, a key per day, not per message); older rows of the same day put it right under the loader
+  again, `anchorFor` kept waiting, the list stayed at row 0 and asked for the next page (log: 154 → 322 → 462 → 545
+  rows). Fixes: the anchor is the first visible row under the loader that is not a divider (phone: a fling to the top
+  now loads one Claude page and puts the prompt back at row 170); the near-top effect asks once per row count
+  (`askedAtTotal`, again after `FeedWindow.ASK_AGAIN_MS` = 5 s or after leaving the top part) — a fling scrolled
+  through many positions while one page loaded and asked each time (Antigravity's `restreamPage` clears its flag
+  before the steps come, so it restarted its stream with +150 steps per position; the screen's own window added 40
+  messages per position). User decision: no "jump to top" (paging through every page is not worth it; other chat
+  apps have none). `ChatJumpButton` is now ↓ only (`Icons.Default.ArrowDownward`, neutral colour like the Claude app),
+  centered above the input, shown whenever the list is not at its end; `isAtTop`, `scrollDirection` state and the
+  4-second hide are gone (`L.chat.screen.jumpToTop` is unused now, left in en.json).
+- **Card flash (user: rare; left for now):** after an app restart, the first chat opened may flash its reply footer
+  (the input/output/cache pill). Seen once in the log for a Claude chat whose disk tail (31 messages) was bigger than
+  Claude's page (13): at the handover the footer row was disposed and composed again (`footer in → out → in` around
+  `follow end: scroll to 153`, rows 405 → 154), so its `animateItem` fade-in (220 ms) ran again. Its data never went
+  away (`tokenUsage` set in every update). Lead for later: the tail-catch-up pin (`requestScrollToItem(rows.size)`)
+  in the same pass as a big shrink of the rows; or a tail that is bigger than the agent's page (see (b) below).
+- **Blank flash when a chat opens (user, slow motion: "full message, then completely blank, then it appears again";
+  every Claude open, maybe other agents):** the rows came from `instantFeed` (built in composition, only when every
+  message is parsed as the very same object) or from the background build. The agent's first list after the kept tail
+  brought new objects (Claude: `createdAt` of replies), `allParsed` failed, the background build was not done, so for
+  a few frames there were no rows: the loading view, since 1.5 an empty area. This was also the card flash (the list
+  and its footers left and came back). Fix (`ChatScreen`): the rows a chat showed last (`lastFeed`, per chat) stay
+  until newer ones are built, while it has messages; `instantFeed` only from the chat's own messages (right after a
+  switch the list can still be the chat left). Debug line `rows kept while newer ones build` marks the case.
+- **Claude messages stable between loads:** replies get `createdAt` = their first row's time (else when the reply
+  started), not the moment the object was made; prompts and tool cards carry no `stepIndex` (Claude's counter starts at
+  the loaded page, so every number shifted with the page size and tool cards always looked changed: rows parsed again
+  after every open; the card open/closed memory used `step_N` and could move to another card, now the tool id).
+- **Disk copy ≤ 160 K chars** of whole turns (was 512 K): a 31-message Claude copy took 328 ms to parse while Claude's
+  own 13-message page came at +447 ms (first frame +1.1 s instead of ~0.6 s).
+- **Scroll position no longer remembered (user decision):** a chat always opens at its end. `ConversationScrollCache` /
+  `ConversationScrollPosition` and their nine save points are gone (the 1.6 work with them); delete now only forgets the
+  row window. The chat screen is never torn down while the app runs, so within one chat (Settings, Files, Pages…)
+  nothing changes; only switching chats, Back from a linked chat and a recreated activity land at the end.
+- **"Loading again at the top, then it disappears" (user, rare):** every agent reloads with the size it already had
+  (Claude `historyBytes`, Codex/OpenCode `charsWanted`, Antigravity `stepsWanted`; dsh only on first open), so a
+  reconnect does not drop loaded pages. Likely cause, to confirm on the phone: an agent says older exists when what is
+  left shows nothing (Claude lines before the first prompt, a next-page cursor to an empty page, hidden Antigravity
+  steps): the loader shows at the real top, the load adds no row, the flag goes false, the loader goes.
+- Debug traces kept (debug builds only): `list +Nms …` (6 s after an open, 15 s after a jump press), `near top`,
+  `keepInPlace`, `anchor waits` / `anchor scroll`, `window loadEarlier`, `agent loadOlder`, `jump button`.
+- Seen in the same logs, not fixed yet: (a) Claude messages never compare equal at the handover (`stepIndex` is
+  page-relative; some `createdAt` are the load time), so Claude re-parses them after the handover (off the main thread,
+  nothing visible); (b) a big disk tail can make the first frame later than without it: a Claude tail of 31 messages
+  took 328 ms to parse while Claude's own 13-message page came at +447 ms → first frame +1096 ms.
 
 **Then:** build + install the debug app (the debug build compiles the bridge from this repo) and test each agent:
 open time, scroll to the top and back, streaming, opening a big tool card (full text after a moment), Copy output,

@@ -297,7 +297,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }.stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
     val quotas = byAgent(agyBackend.quotas, claudeQuotas, noQuotas, codexQuotas, noQuotas, noQuotas)
     val quotaSummary = agyBackend.quotaSummary
-    val isLoadingConversation = byAgent(agyBackend.isLoadingConversation, claudeBackend.isLoadingConversation, openCodeBackend.isLoadingConversation, codexBackend.isLoadingConversation, localBackend.isLoadingConversation, dshBackend.isLoadingConversation)
+    /** The open chat's agent is loading it (its own flag; the screen reads [isLoadingConversation], made with the messages). */
+    private val agentLoading = byAgent(agyBackend.isLoadingConversation, claudeBackend.isLoadingConversation, openCodeBackend.isLoadingConversation, codexBackend.isLoadingConversation, localBackend.isLoadingConversation, dshBackend.isLoadingConversation)
     fun setModelEnabled(modelId: String, isEnabled: Boolean) = agyBackend.setModelEnabled(modelId, isEnabled)
     fun enableAllModels() = agyBackend.enableAllModels()
     val bridgeStatusMessage = agyBackend.bridgeStatusMessage
@@ -1199,10 +1200,28 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * Messages of the chat on screen, from the agent that owns it; while the agent loads a chat opened before, its kept
      * newest part (see [ChatTails]).
      */
+    /**
+     * What the chat screen shows, made in one step: its messages and whether it is still loading. Separately, the agent's
+     * "done loading" could reach the screen before its messages (two updates), and the chat flashed empty in between.
+     * (A plain class: every update is a new value, never compared message by message.)
+     */
+    class ScreenFeed(val messages: List<ChatMessage>, val loading: Boolean)
+
+    val screenFeed: StateFlow<ScreenFeed> =
+        combine(store.currentConversation, agentMessages, agentLoading, ChatTails.version) { conv, msgs, loading, _ ->
+            val out = ChatTails.pick(conv?.id, conv?.agent, msgs, loading)
+            val shownLoading = loading || ChatTails.awaitingAgent(conv?.id)
+            if (ChatPerf.tracing()) Log.d("CHAT_TRACE", "pick chat=${conv?.id?.takeLast(6)}/${conv?.agent} agent sent ${msgs.size} of ${msgs.lastOrNull()?.conversationId?.takeLast(6)} loading=$loading -> ${out.size}${if (out !== msgs) " (kept copy)" else ""} shownLoading=$shownLoading")
+            ScreenFeed(out, shownLoading)
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, ScreenFeed(agentMessages.value, agentLoading.value))
+
+    /** Messages of the chat on screen (see [screenFeed]). */
     val messages: StateFlow<List<ChatMessage>> =
-        combine(store.currentConversation, agentMessages, isLoadingConversation, ChatTails.version) { conv, msgs, loading, _ ->
-            ChatTails.pick(conv?.id, conv?.agent, msgs, loading)
-        }.stateIn(viewModelScope, SharingStarted.Eagerly, agentMessages.value)
+        screenFeed.map { it.messages }.stateIn(viewModelScope, SharingStarted.Eagerly, screenFeed.value.messages)
+
+    /** The chat on screen is loading (see [screenFeed]). */
+    val isLoadingConversation: StateFlow<Boolean> =
+        screenFeed.map { it.loading }.stateIn(viewModelScope, SharingStarted.Eagerly, screenFeed.value.loading)
 
     // ==================== PROJECT CHECKPOINTS ====================
 
@@ -1221,6 +1240,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Asks the open chat's agent for its older messages (see [hasOlderMessages]; not while it is still loading the chat). */
     fun loadOlderMessages(id: String) {
+        if (ChatPerf.tracing()) Log.d("CHAT_PERF", "agent loadOlder: $id showingTail=${ChatTails.isShowing(id)} older=${hasOlderToLoad(id)}")
         if (id.isNotBlank() && !ChatTails.isShowing(id)) backendOf(openAgentOf(id)).loadOlder()
     }
 
