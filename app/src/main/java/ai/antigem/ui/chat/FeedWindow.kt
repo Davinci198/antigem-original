@@ -18,9 +18,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.concurrent.ConcurrentHashMap
@@ -43,6 +45,14 @@ internal object FeedWindow {
     const val ASK_AGAIN_MS = 5_000L
     /** How long the end of an idle chat is on screen before its rows and messages go back to its newest part. */
     const val TRIM_AFTER_MS = 20_000L
+    /**
+     * No older page is asked for once the app uses this share of the memory Android gives it, or the chat's loaded
+     * messages hold [MAX_LOADED_CHARS] characters: scrolling up a huge chat without end must not run the app out of
+     * memory (and some agents read everything below an older page again, slower with each one). Going back to the end
+     * frees what was loaded ([TRIM_AFTER_MS]).
+     */
+    const val MAX_HEAP_SHARE = 0.5
+    const val MAX_LOADED_CHARS = 20_000_000L
 
     /** The window of the chat on screen (for the prompt list: older prompts without rows are not listed). */
     @Volatile var current: FeedWindowState? = null
@@ -78,6 +88,20 @@ internal object FeedWindow {
 
     /** Forgets every chat's window. */
     fun clear() = saved.clear()
+
+    /** True when no older page may be asked for (see [MAX_HEAP_SHARE]); checked once per page, it takes microseconds. */
+    fun tooMuchLoaded(messages: List<ChatMessage>): Boolean {
+        val rt = Runtime.getRuntime()
+        // (memory not collected yet counts too: at worst one page stops early, it is asked for again a moment later)
+        if (rt.totalMemory() - rt.freeMemory() > rt.maxMemory() * MAX_HEAP_SHARE) return true
+        var chars = 0L
+        for (m in messages) {
+            chars += m.content.length + (m.thoughtText?.length ?: 0)
+            for (t in m.toolCalls) chars += t.command.length + t.output.length
+            if (chars > MAX_LOADED_CHARS) return true
+        }
+        return false
+    }
 
     /**
      * The first message to make rows for when about [count] messages before [end] are wanted: moved back to the prompt
@@ -133,6 +157,9 @@ internal class FeedWindowState(val convKey: String, private var chosen: Boolean,
     /** True while older messages of the chat have no rows yet. */
     val hasAbove: Boolean get() = topId != null
 
+    /** The agent was not asked for older messages: the chat holds too much already ([FeedWindow.tooMuchLoaded]). */
+    var olderStopped by mutableStateOf(false)
+
     /** Moves the start [FeedWindow.MORE_MESSAGES] messages up (the list came near its top). */
     fun loadEarlier(messages: List<ChatMessage>, listState: LazyListState) {
         val top = topId ?: return
@@ -173,6 +200,7 @@ internal class FeedWindowState(val convKey: String, private var chosen: Boolean,
         if (start <= from) return false
         topId = messages[start].id
         anchor = null
+        olderStopped = false
         FeedWindow.remember(convKey, topId)
         version++
         return true
@@ -209,9 +237,22 @@ internal class FeedWindowState(val convKey: String, private var chosen: Boolean,
     }
 }
 
-/** The loader row at the top of a chat whose older messages have no rows yet (seen only on a fast fling to the top). */
+/**
+ * The loader row at the top of a chat whose older messages have no rows yet (seen only on a fast fling to the top).
+ * [stopped]: no more are loaded, the chat holds too much already (it says so instead).
+ */
 @Composable
-internal fun FeedOlderLoaderRow() {
+internal fun FeedOlderLoaderRow(stopped: Boolean = false) {
+    if (stopped) {
+        Text(
+            L.chat.feedWindow.tooMuchLoaded,
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 14.dp),
+            fontSize = 12.5.sp,
+            textAlign = TextAlign.Center,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+        )
+        return
+    }
     Row(
         modifier = Modifier.fillMaxWidth().padding(vertical = 14.dp),
         horizontalArrangement = Arrangement.Center,

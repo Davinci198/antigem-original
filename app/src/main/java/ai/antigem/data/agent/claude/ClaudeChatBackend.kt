@@ -527,8 +527,8 @@ class ClaudeChatBackend(
 
     /**
      * Reads the chat's history again with a bigger page and shows it (the turns already shown stay, the older ones come
-     * before them). Only while no Claude process runs for it: a live process' part comes from its event stream, which
-     * a reread would drop.
+     * before them). With a live Claude process the chat is attached again, so its part comes back from the event stream
+     * (see [rereadPage]).
      */
     override fun loadOlder() {
         val id = store.currentConversation.value?.id ?: return

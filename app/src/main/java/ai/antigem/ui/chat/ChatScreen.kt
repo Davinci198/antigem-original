@@ -1355,11 +1355,17 @@ fun ChatScreen(
             }
             askedAtTotal = total
             askedAt = now
-            if (feedWindow.hasAbove) feedWindow.loadEarlier(windowMessages, listState)
-            else if (viewModel.hasOlderToLoad(chatId)) {
-                // every loaded message has rows: the agent loads the next older part
-                feedWindow.keepInPlace(listState)
-                viewModel.loadOlderMessages(chatId)
+            if (feedWindow.hasAbove) {
+                feedWindow.olderStopped = false
+                feedWindow.loadEarlier(windowMessages, listState)
+            } else if (viewModel.hasOlderToLoad(chatId)) {
+                // every loaded message has rows: the agent loads the next older part, unless the chat holds too much
+                // already (its loader row then says so)
+                feedWindow.olderStopped = FeedWindow.tooMuchLoaded(windowMessages)
+                if (!feedWindow.olderStopped) {
+                    feedWindow.keepInPlace(listState)
+                    viewModel.loadOlderMessages(chatId)
+                }
             }
         }
     }
@@ -2928,7 +2934,7 @@ fun ChatScreen(
                                             }
                                         }
                                         is ChatFeedItem.Divider -> ai.antigem.ui.components.WaveDivider(label = feedItem.label)
-                                        is ChatFeedItem.OlderLoader -> FeedOlderLoaderRow()
+                                        is ChatFeedItem.OlderLoader -> FeedOlderLoaderRow(stopped = feedWindow.olderStopped)
                                         is ChatFeedItem.VoiceCall -> ai.antigem.ui.voice.VoiceCallMarker(feedItem) {
                                             if (feedItem.live) ai.antigem.data.voice.AgyVoiceCall.setMinimized(false)
                                             else openVoiceTranscript = feedItem.record

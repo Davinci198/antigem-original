@@ -365,6 +365,18 @@ the Codex refresh after a reply asks 3 turns. Clients got `rpcSized` / `getSized
   page + max(500 KB, turn before) (`nextPageBytes`; old bridge: the old step); Codex / OpenCode want at least
   what the last full load brought + 400 K (`charsLoaded`). Needs the PC's bridge rebuilt (VS Code extension) for
   chats over Connect to PC.
+- **Same symptom, Claude chat with a live process (2026-12-07, phone-tested):** a Claude process stays alive after its
+  turn ends or Stop (`live: true, busy: false`); the chat's newest part then comes from the bridge buffer (3,660 lines)
+  and the file page held 1 row. `rereadPage` returned at once while `processLive || isTurnActive` (a plain re-read
+  drops the live part), so every older page was dropped silently and the loader spun forever. Fix: with a live process
+  `rereadPage` sets `historyBytes` and calls `loadAndAttach(id, quiet = true)` (bigger page + live part replayed from
+  the buffer, as on open; `quiet`: no loading state, which would show the kept tail; a failed read keeps the chat).
+- **Older pages stop at a memory limit (2026-12-07, compiled, not phone-tested):** nothing capped scrolling up (the
+  20 s trim runs only at the end of the chat); the biggest Claude chats on the PC are 43–80 MB. The chat screen asks
+  the agent for an older page only while `FeedWindow.tooMuchLoaded` is false: Java heap in use ≤ half of
+  `maxMemory`, and the loaded messages' text (content, thoughts, tool commands and outputs) ≤ 20 M chars. Otherwise
+  the loader row shows `chat.feedWindow.tooMuchLoaded` instead of the spinner (`FeedWindowState.olderStopped`; reset
+  when rows are built from loaded messages or the window shrinks). Same for all agents; checked once per page.
 - The debug traces used for these hunts (`CHAT_TRACE`, `list +Nms …`, `near top`, `keepInPlace`, `anchor …`,
   `tail handover`, `ChatPerf.traceFor` / `tracing`) were removed again before the commit (2026-12-07); the Phase 0
   `CHAT_PERF` open timing stays. To trace again: log the list's `layoutInfo` per change after an open, which branch the
