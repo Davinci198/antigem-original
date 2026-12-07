@@ -2,6 +2,7 @@ package ai.antigem.data.agent.claude
 
 import ai.antigem.data.preferences.AuthPreferences
 import ai.antigem.data.remote.AgyBridgeService
+import ai.antigem.ui.chat.ChatPerf
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
@@ -98,9 +99,19 @@ class ClaudeBridgeClient(
     @OptIn(kotlinx.serialization.ExperimentalSerializationApi::class)
     private suspend inline fun <reified T> streamed(path: String): Result<T> = withContext(Dispatchers.IO) {
         runCatching {
+            val perfStart = if (ChatPerf.on) System.nanoTime() else 0L
             bridge.client.newCall(Request.Builder().url(url(path)).get().build()).execute().use { resp ->
                 val body = resp.body
                 if (resp.isSuccessful && body != null && body.contentType()?.subtype == "json") {
+                    if (ChatPerf.on) {
+                        // debug timing: headers in = fetch; reading and decoding the body together = decode
+                        val headersAt = System.nanoTime()
+                        val counted = ChatPerf.Counting(body.byteStream())
+                        val decoded = counted.buffered(64 * 1024).use { ClaudeJson.decodeFromStream<T>(it) }
+                        ChatPerf.net("claude GET ${path.substringBefore('?')}", counted.bytes,
+                            (headersAt - perfStart) / 1_000_000, (System.nanoTime() - headersAt) / 1_000_000)
+                        return@use decoded
+                    }
                     return@use body.byteStream().buffered(64 * 1024).use { ClaudeJson.decodeFromStream<T>(it) }
                 }
                 val text = body?.string().orEmpty()

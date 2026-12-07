@@ -699,6 +699,7 @@ class DshChatBackend(
         if (attachedId != id || wantedId != id) return
         synchronized(known) { known.add(id) }
         transcript.loadHistory(page, active = id in running)
+        ai.antigem.ui.chat.ChatPerf.mark("history applied", "has_more=${page.has_more}", id)
         if (page.has_more) olderNotLoaded.add(id) else olderNotLoaded.remove(id)
         _hasOlder.value = page.has_more
         // the picker shows what the chat last ran on
@@ -1487,7 +1488,7 @@ class DshChatBackend(
         val question = mine.firstOrNull { it.isQuestion && !it.isPlanReview }?.let { q ->
             DshTranscript.Question(q.key, q.params.a("questions").orEmpty().mapNotNull { it.obj() })
         }
-        _messages.value = transcript.toChatMessages(id, awaiting, question)
+        _messages.value = ai.antigem.ui.chat.ChatPerf.emit { transcript.toChatMessages(id, awaiting, question) }
         _pendingApprovals.value = approvals
         _isStreaming.value = transcript.isTurnActive
         publishQueue()

@@ -1302,6 +1302,8 @@ fun ChatScreen(
     val feedItems = remember(feedSnapshot, groupAgentSteps, groupStepsMin, expandedStepGroups) {
         StepGroups.apply(feedSnapshot?.rows ?: emptyList(), groupAgentSteps, groupStepsMin, expandedStepGroups, rowMessages)
     }
+    // debug timing (CHAT_PERF): the first frame with rows of a chat just opened
+    if (ChatPerf.on && feedItems.isNotEmpty()) SideEffect { ChatPerf.frame(convKey, feedItems.size) }
 
     // Fresh LazyListState per conversation — restores saved position if returning, or initializes directly at bottom
     val hasFeedItems = feedItems.isNotEmpty()

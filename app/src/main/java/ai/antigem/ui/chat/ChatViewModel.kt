@@ -476,6 +476,7 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
     /** [agent]: the chat's agent when the caller knows it (a home-screen link: the chat list may not be loaded yet). */
     fun selectConversation(id: String, agent: AgentKind = agentOf(id)) {
+        ChatPerf.tap(id, agent.name)
         flushMemoryWait()
         when (agent) {
             AgentKind.CLAUDE -> {

@@ -5,7 +5,7 @@ first when picking the work up.
 
 | Phase | State |
 |---|---|
-| 0 · Measure + probes | not started |
+| 0 · Measure + probes | in progress: 0.1, 0.3, baseline open times + memory done; P3, P4, P5, P7 answered; left: soak, heap dump, P1, P2, P6 |
 | 1 · Shared screen code | not started |
 | 2 · Per-update costs | not started |
 | 3 · Windowed backends | not started |
@@ -17,18 +17,24 @@ first when picking the work up.
 | # | Decision | Answer | Date |
 |---|---|---|---|
 | D1 | where conversion runs | — | — |
-| D2 | probe the Antigravity hub on the phone | — | — |
+| D2 | probe the Antigravity hub on the phone | yes (debug-only switch, off by default) | 2026-12-07 |
 | D3 | existing bugs: fold in or separate | — | — |
 | D4 | "go to first message" | — | — |
 | D5 | sizes | — | — |
 
 ## Test chats (Phase 0.3)
 
+The dev app had no chats of any agent (2026-12-07), so the test chats were built on the phone by the agents' own
+CLIs (Claude, Codex, OpenCode), through the bridge (dsh, as the app does) and by typing into the app over adb
+(Antigravity: the standalone `agy` CLI needs its own login). Same 20 prompts for all (`/tmp/phonescripts/prompts.txt`
+on the Mac: each reads 7 of the 135 files one tool call at a time, then summarises). Below the 800-message target
+(these are 200–330 messages, 0.9–3 MB); a second round of 20 turns can double them if the numbers need it.
+
 | Agent | Chat id | Messages | History bytes | Notes |
 |---|---|---|---|---|
-| OpenCode | | | | |
-| Claude Code | | | | |
-| Codex | | | | |
+| OpenCode | `ses_db0438f27ffepTywwpg36cM2k3` | 197 (20 user, 156 assistant, 20 idle, 1 compaction) | 888 KB (all pages, v2 API) | built 2026-12-07 with `opencode run -s` on the phone, model `opencode/big-pickle`, 20 turns × 7 file reads in `projects/perftest` (copy of npm's `lib`, 135 files); auto-compaction happened |
+| Claude Code | `c64617b9-198d-43a7-862a-03e83846c6bd` | 331 history entries (≈140 `Read` calls) | JSONL 3.1 MB; `/history` answer 1.8 MB (737 ms over adb forward) | `claude -p --model sonnet --resume`, same 20 turns |
+| Codex | `01a24fbc-7086-7142-8297-9d9b24f70e05` | 20 turns, 195 items (`commandExecution` reads) | `turns/list` full: 750 KB (560 ms); summary: 56 KB (50 ms) | `codex exec` / `exec resume`, same 20 turns; lists only with `sourceKinds` incl. `exec` |
 | DeepSeek Harness | | | | |
 | Antigravity | | | | |
 | On-device | | | | |
@@ -37,27 +43,78 @@ first when picking the work up.
 
 ### Open time (tap → first frame with rows, ms)
 
-| Agent | Before (Phase 0) | After 1 | After 2 | After 3 | After 4 | Re-open after 3 |
+| Agent | Before (Phase 0): cold / re-open | After 1 | After 2 | After 3 | After 4 | Re-open after 3 |
 |---|---|---|---|---|---|---|
-| OpenCode | | | | | | |
-| Claude Code | | | | | | |
-| Codex | | | | | | |
-| DeepSeek Harness | | | | | | |
-| Antigravity | | | | | | |
-| On-device | | | | | | |
+| OpenCode | 2027 / 1127 | | | | | |
+| Claude Code | 1811 / 927 | | | | | |
+| Codex | 1176 / 674 | | | | | |
+| DeepSeek Harness | 1580 / 836 | | | | | |
+| Antigravity | 1503 / 791 | | | | | |
+| On-device | not measured (no long local chat) | | | | | |
 
 Per stage (Phase 0): fetch / decode / convert / rows / first frame — fill per agent below.
 
+**First numbers, 2026-12-07 ~15:00** (debug build on the phone, app process already running, not a cold start; the
+dsh test chat was being built in the background; opened by hand in the app). Times are ms since the tap.
+
+| Agent (test chat) | Download | Decode | History applied (convert) | First emit | Rows built (parses, ms) | **First frame** | Heap at frame |
+|---|---|---|---|---|---|---|---|
+| Claude Code (331 entries) | 1.8 MB, fetch 50 | 475 (streamed, incl. body read) | +943 (≈410 in `applyHistory`) | +948, 41 msgs, 4 ms | +1481, 640 rows, 39 parses, 476 ms | **1629** | 32 MB |
+| Codex (20 turns, `full`) | 750 KB, fetch 373 (+ `thread/read` 84 first) | 48 | +572 | +609, 40 msgs, 17 ms | +779, 486 rows, 39 parses, 136 ms | **888** | 33 MB |
+| OpenCode (197 msgs) | 887 KB, fetch 271 | 45 | **+2201** (≈1 360 ms in `loadHistory` after the last call) | +2233, 42 msgs, 31 ms | +2643, 527 rows, 40 parses, 364 ms | **2775** | 35 MB |
+| Antigravity (a 2-step chat, not the test chat) | first hub frame 22.6 KB at +149 | (in gRPC) | +150 | +150, 2 msgs | +184, 4 rows | **291** | 22 MB |
+
+Seen in these:
+- OpenCode spends 1.36 s in `OpenCodeTranscript.loadHistory` for 197 messages, more than all its network calls
+  together, and makes 8 calls one after another before it (`message` ×2, `session/active`, `session/{id}`, `command`,
+  `skill` 215 KB, `permission` 387 ms, `form`): ≈ 850 ms of serial calls the first rows don't need.
+- Claude: `applyHistory` ≈ 410 ms for 331 entries; rows 476 ms (39 parses) — the screen parses every message before
+  the first row (Phase 1.1 / 1.3 target).
+- Rows for 40 messages take 136–476 ms; the parse is the biggest single screen-side cost.
+- Codex also fetches `skills/list` (35 KB, 579 ms) during the open, in parallel.
+
 ### Memory (Java heap, MB)
+
+Cells: Java heap / native heap / total PSS in MB (`dumpsys meminfo <pid>`; on this phone `dumpsys meminfo <package>`
+prints only the system summary). Cold app 25 s after start; then the test chat opened; then (after a re-open) two
+passes of 60 flings up and 60 down (whether a pass reached the very top was not checked).
 
 | Agent | Empty app | After open | After 2 scroll passes | Soak start → end (30 min) | Top retainers |
 |---|---|---|---|---|---|
-| OpenCode | | | | | |
-| Claude Code | | | | | |
-| Codex | | | | | |
-| DeepSeek Harness | | | | | |
-| Antigravity | | | | | |
-| On-device | | | | | |
+| OpenCode | 17 / 39 / 283 | 20 / 38 / 309 | 25 / 33 / 307 | not run yet | not taken yet |
+| Claude Code | 19 / 38 / 282 | 33 / 73 / 339 | 23 / 31 / 306 | not run yet | not taken yet |
+| Codex | 17 / 39 / 281 | 25 / 50 / 310 | 25 / 30 / 306 | not run yet | not taken yet |
+| DeepSeek Harness | 17 / 39 / 284 | 37 / 39 / 329 | 33 / 33 / 315 | not run yet | not taken yet |
+| Antigravity | 17 / 39 / 285 | 26 / 52 / 318 | 25 / 31 / 309 | not run yet | not taken yet |
+| On-device | — | — | — | — | — |
+
+### Cold open, per stage (2026-12-07 ~15:40, `phase0/m_<agent>.json`)
+
+Debug build on the phone; app force-stopped and started 25 s before the tap, nothing else running; opened from the
+drawer by `phase0/measure.py`. ms since the tap. Re-open = another chat, then this one again (same process).
+
+| Agent | Download (size, fetch + decode) | History applied | Emit (msgs, convert) | Rows built (rows, parses, build) | First frame | Re-open: frame (download done / rows) |
+|---|---|---|---|---|---|---|
+| Claude Code | 1.8 MB, 41 + 592 (streamed) | +1059 (≈ 416 in `applyHistory`) | +1069, 41, 9 ms | +1512, 640, 33, 288 ms | **1811** | **927** (+333 / parses 0, 26 ms) |
+| Codex | 750 KB `turns/list` full, 254 + 111 (after `thread/read` 55; `skills/list` 35 KB alongside) | +500 | +549, 40, 24 ms | +874, 486, 38, 253 ms | **1176** | **674** (+308 / 0, 25 ms) |
+| OpenCode | 887 KB, 184 + 174; then 7 more calls one after another (`/skill` 215 KB, 324 ms) | **+1407** (≈ 520 in `loadHistory` after the last call) | +1439, 42, 31 ms | +1765, 527, 40, 257 ms | **2027** | **1127** (+292 / 0, 16 ms) |
+| DeepSeek Harness | **2.17 MB** (`tail=40` > 20 turns: the whole chat), 142 + 470 | +635 | +860, 40, **207 ms** | +1326, 701, 40, 372 ms | **1580** | **836** (+437 / 0, 19 ms) |
+| Antigravity | first hub frame **535 KB, all 310 steps**, at +777 | +817 | +822, 40, 5 ms | +1234, 615, 39, 315 ms | **1503** | **791** (+454 / 0, 16 ms) |
+
+What the numbers say:
+- Every test chat is only **40–42 messages** (20 prompts + 20 replies; each reply holds its turn's tool calls) and
+  486–701 rows: the cost is the size of each message (tool output), not the number of messages.
+- **Every open downloads and converts the whole chat, also a re-open in the same process.** dsh loads all 2.2 MB because
+  `TAIL_TURNS` (40) is more than the chat's 20 turns.
+- Cold opens 1.2–2.0 s: rows (parse) 250–370 ms, and **200–300 ms from rows built to the drawn frame** (composing and
+  drawing the first screen; also ~200 ms on re-open with nothing to parse). G1 (≤ 300 ms) is missed by 4–7×.
+- Re-opens skip the parse (`parses=0`, rows in ~20 ms) but still take 0.7–1.1 s: download and convert again.
+- Converting: OpenCode `loadHistory` ≈ 520 ms (1.36 s in the earlier, busier run), Claude `applyHistory` ≈ 416 ms, dsh
+  `toChatMessages` 207 ms (103 on re-open), Codex and Antigravity < 30 ms.
+- OpenCode makes 8 calls before its first rows; only the first is needed for them. `/skill` (215 KB) alone is 324 ms.
+- Memory after open: Java heap +3 to +20 MB, native +0 to +35 MB over the empty app; after two scroll passes 23–33 MB
+  Java. No growth in this short run; growth over hours is what the soak (0.2 step 4) checks.
+- Scripts and raw results: `docs/chat_fixes/phase0/` (generators, prompts, `measure.py`, `m_*.json`).
 
 ### Probes (Phase 0.4)
 
@@ -65,11 +122,11 @@ Per stage (Phase 0): fetch / decode / convert / rows / first frame — fill per 
 |---|---|
 | P1 Antigravity page bounds | |
 | P2 Antigravity disable_rehydration | |
-| P3 Codex itemsView | |
-| P4 OpenCode small page + single message | |
-| P5 dsh log framing | |
+| P3 Codex itemsView | Codex 0.168 schema (`codex app-server generate-json-schema`, offline): `itemsView` = `notLoaded` (items empty) / `summary` ("only a display summary for this turn"; **the default** when omitted) / `full`. Also `thread/items/list {threadId, turnId?, cursor?, limit?, sortDirection?, deferOutput?}` → `{data: [{item, turnId, startedAtMs, completedAtMs}], nextCursor, backwardsCursor}`; its cursor can be an item anchor inside a turn, so one item can be fetched on its own (Phase 4 details). `deferOutput` ("choose which saved outputs to fetch separately by item id") has an empty schema object: experimental, not usable yet. On the phone (2026-12-07, Codex 0.174, 20-turn test chat): `summary` keeps only each turn's `userMessage` and final `agentMessage` (40 items, 56 KB, 50 ms) vs `full` (195 items incl. every `commandExecution` with its output, 750 KB, 560 ms). → the newest page can come as `summary` for instant rows, `full` for the turns on screen, and tool outputs on demand. |
+| P4 OpenCode small page + single message | 2026-12-07, OpenCode v2.4.5 on the phone (test chat, ~11 turns in, already one compaction): `GET /session/{id}/message?limit=30&order=desc` → `{data: [30 newest], cursor: {previous, next}}`, 111 KB in 155 ms; the `next` cursor gives the next 30 older ones (148 KB, 102 ms, no overlap). `GET /session/{id}/message/{messageID}` → `{data: <one message>}` (works: Phase 4 details per message). `limit=200` page: 540 KB in 213 ms. **The v2 API returns flat messages** (`{id, time, type: user/assistant/compaction/idle, agent, model, content, finish, cost, tokens}`; no `info` / `parts`): a page boundary can fall inside a turn, so the app rounds each page to the user message before it (fetch until a `user` is reached). A compaction is its own message type (`summary` inside). |
+| P5 dsh log framing | `@deepseek-ai/dsh-session-persistence-jsonl` 0.2.2-rc.5 README + `src/zstd.ts`: one checksummed zstd frame with only the header line, then **one independent frame per durable append batch** (one event per row). Append-only, committed events never rewritten; a torn final frame is truncated and its complete records rewritten before the next append; a format migration writes a new `session.vN+1` file next to the old one. → the bridge can keep a per-log index (frame offset → seq range, turn starts) and decode only from the frame of the wanted turn; rebuild the index when the file shrinks or a newer generation appears. Today `ReadTranscript` (`bridge/pkg/dsh/sessions.go:427`) decodes the whole log and copies every event for every `tail` request. |
 | P6 Claude buffer gap (bug B1) | |
-| P7 gzip | |
+| P7 gzip | 2026-12-07, phone bridge (`ai.antidev`): no answer is compressed (`/api/claude/sessions`, `/api/dsh/*`, OpenCode through `/api/opencode/x/…`: `Content-Length`, no `Content-Encoding`, even with `Accept-Encoding: gzip`). OkHttp asks for gzip by default and unzips transparently, so a gzip handler in the bridge (for JSON answers above ~8 KB, only when the client is not on loopback) needs no app change. Worth it only for remote bridges (Connect to PC / a server); on the phone's own loopback it would cost CPU for nothing. |
 
 ### Other numbers
 
@@ -81,9 +138,9 @@ Per stage (Phase 0): fetch / decode / convert / rows / first frame — fill per 
 ## Steps
 
 ### Phase 0
-- [ ] 0.1 `CHAT_PERF` timing logs
-- [ ] 0.2 memory baseline + soak + heap dump
-- [ ] 0.3 test chats recorded
+- [x] 0.1 `CHAT_PERF` timing logs (written 2026-12-07; not compiled yet)
+- [ ] 0.2 memory baseline + soak + heap dump (baseline done 2026-12-07; soak and heap dump still to do)
+- [x] 0.3 test chats recorded (5 agents; On-device skipped: no long local chat)
 - [ ] 0.4 probes P1–P7
 
 ### Phase 1
@@ -132,4 +189,20 @@ Per stage (Phase 0): fetch / decode / convert / rows / first frame — fill per 
 
 ## Changes to the plan
 
-(none yet)
+- 0.1 (2026-12-07): the helper is `ChatPerf` (`app/…/ui/chat/ChatPerf.kt`). Stages logged once per open: `tap`,
+  `request`, `net` (every call while the chat opens: size, fetch ms, decode ms; Claude counts real bytes of the streamed
+  history, Codex / OpenCode / dsh log chars of the answer), `response` (Antigravity's first hub frame, size =
+  `encodedSize`; gRPC decodes before the app sees it, so fetch + decode are one number), `history applied`, `emit`
+  (messages + `toChatMessages` ms), `rows built` (messages, rows, parses, ms), `FIRST FRAME` (rows, Java heap in use; logged on
+  the frame callback after the composition that had rows, i.e. after that frame was drawn). While streaming: one
+  `stream` line every 10 s (emits/s, average convert ms, row builds, average build ms, parses/s, heap). Antigravity's
+  backend prewarm also parses: those parses count in the `stream` line, not in `rows built`.
+- P1 / P2 switch (2026-12-07, D2): debug builds read `files/chat_perf_probe` (`key=value` lines; no file = off).
+  `agy_tail=100` → the Antigravity stream asks for `initial_steps_page_bounds = Slice(stepCount − 100, stepCount)`
+  (`stepCount` from the chat list; skipped when the chat has ≤ 100 steps); `agy_norehydrate=1` → `disable_rehydration`.
+  Turn on: `adb shell "run-as ai.antidev sh -c 'printf \"agy_tail=100\nagy_norehydrate=1\n\" > files/chat_perf_probe'"`;
+  off: remove the file. Logs: the `response` stage now shows the first frame's `steps / idx / total / bounds` (also
+  without the probe, for the baseline), a `probe …` line at stream start, and a `full re-send …` line for any later
+  frame whose indices start at 0 (P2). `AgyHubClient` / `AgyChatService.streamAgentStateUpdates` gained the two
+  optional parameters (default = today's request).
+- Compile check `:app:compileDebugKotlin` passed after 0.1 and after the probe switch (2026-12-07).

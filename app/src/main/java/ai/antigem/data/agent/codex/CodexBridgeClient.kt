@@ -1,5 +1,6 @@
 package ai.antigem.data.agent.codex
 
+import ai.antigem.ui.chat.ChatPerf
 import ai.antigem.data.agent.opencode.bool
 import ai.antigem.data.agent.opencode.long
 import ai.antigem.data.agent.opencode.o
@@ -122,7 +123,11 @@ class CodexBridgeClient(private val bridge: AgyBridgeService = AgyBridgeService.
             put("params", params ?: JsonObject(emptyMap()))
             timeoutMs?.let { put("timeout_ms", it) }
         }
-        val o = CodexJson.parseToJsonElement(execute(post("/rpc", body))).obj() ?: error("bad answer from the server")
+        val perfStart = if (ChatPerf.on) System.nanoTime() else 0L
+        val text = execute(post("/rpc", body))
+        val perfFetched = if (ChatPerf.on) System.nanoTime() else 0L
+        val o = CodexJson.parseToJsonElement(text).obj() ?: error("bad answer from the server")
+        if (ChatPerf.on) ChatPerf.net("codex $method", text.length.toLong(), (perfFetched - perfStart) / 1_000_000, (System.nanoTime() - perfFetched) / 1_000_000)
         if (o.bool("success") != true) {
             throw CodexRpcException(
                 o.str("error")?.take(400) ?: "Codex did not answer",

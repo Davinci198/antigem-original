@@ -824,6 +824,7 @@ class CodexChatBackend(
             // the loop stopped at its page limit with pages left: older turns were not read
             if (cursor != null) olderNotLoaded.add(id) else olderNotLoaded.remove(id)
         }
+        ai.antigem.ui.chat.ChatPerf.mark("history applied", "turns=${turns.size} pages=${pages + 1} merge=$merge", id)
         meta?.let { transcript.applyMeta(it) }
         if (restoreChoices) {
             // the picker shows what the chat last ran on: its newest turn's model and effort (the thread's own setting
@@ -1873,7 +1874,7 @@ class CodexChatBackend(
         val question = mine.firstOrNull { it.isQuestion }?.let { q ->
             CodexTranscript.Question(q.key, q.turnId, q.params.a("questions").orEmpty().mapNotNull { it.obj() })
         }
-        _messages.value = transcript.toChatMessages(id, awaiting, question)
+        _messages.value = ai.antigem.ui.chat.ChatPerf.emit { transcript.toChatMessages(id, awaiting, question) }
         _pendingApprovals.value = mine.filter { !it.isQuestion }
         _isStreaming.value = transcript.isTurnActive
         _lastPlan.value = if (transcript.isTurnActive) null else transcript.lastPlan

@@ -1412,6 +1412,14 @@ class AgyChatBackend(
             }
 
             Log.d("CHAT_OPEN_DEBUG", "🌊 [ChatViewModel.startPersistentStream] Starting loop for $conversationId on $hubUrl")
+            ai.antigem.ui.chat.ChatPerf.mark("request", "hub stream", conversationId)
+            // debug probes P1 / P2 of docs/chat_fixes (off unless files/chat_perf_probe asks): the newest steps only,
+            // no full re-sends
+            val probeTail = ai.antigem.ui.chat.ChatPerf.probe("agy_tail")?.toIntOrNull()
+            val probeSteps = _conversations.value.find { it.id == conversationId }?.stepCount ?: 0
+            val probePage = if (probeTail != null && probeSteps > probeTail) exa.language_server_pb.Slice(start_index = probeSteps - probeTail, end_index_exclusive = probeSteps) else null
+            val probeNoRehydrate = ai.antigem.ui.chat.ChatPerf.probe("agy_norehydrate") == "1"
+            if (probePage != null || probeNoRehydrate) ai.antigem.ui.chat.ChatPerf.note("probe $conversationId: stepCount=$probeSteps page=${probePage?.start_index}..${probePage?.end_index_exclusive} disable_rehydration=$probeNoRehydrate")
 
             while (activeStreamConversationId == conversationId) {
                 var rehydrateRequested = false
@@ -1420,7 +1428,7 @@ class AgyChatBackend(
                     kotlinx.coroutines.coroutineScope {
                         val collectJob = launch {
                             try {
-                                agyHubClient.streamAgentStateUpdates(conversationId, hubUrl).collect { resp ->
+                                agyHubClient.streamAgentStateUpdates(conversationId, hubUrl, probePage, probeNoRehydrate).collect { resp ->
                                     if (activeStreamConversationId != conversationId) {
                                         Log.d("CHAT_OPEN_DEBUG", "🌊 [ChatViewModel Stream] Dropping frame for inactive conversation (active=$activeStreamConversationId vs frame=$conversationId)")
                                         return@collect
@@ -1431,11 +1439,24 @@ class AgyChatBackend(
                                     val update = resp.update
                                     val historyChunk = isFirstChunk
                                     isFirstChunk = false
+                                    // debug timing: the frame arrives already decoded (gRPC), so this is fetch + decode
+                                    if (ai.antigem.ui.chat.ChatPerf.on) {
+                                        val su = update?.main_trajectory_update?.steps_update
+                                        val steps = "steps=${su?.steps?.size ?: 0} idx=${su?.indices?.firstOrNull()}..${su?.indices?.lastOrNull()} " +
+                                            "total=${su?.total_length} bounds=${su?.page_bounds?.start_index}..${su?.page_bounds?.end_index_exclusive}"
+                                        if (historyChunk) {
+                                            ai.antigem.ui.chat.ChatPerf.mark("response", "first frame size=${resp.adapter.encodedSize(resp)} $steps", conversationId)
+                                        } else if (su != null && su.indices.firstOrNull() == 0 && su.steps.size > 1) {
+                                            // probe P2: a later frame starting at step 0 = the hub sent the whole history again
+                                            ai.antigem.ui.chat.ChatPerf.note("full re-send $conversationId size=${resp.adapter.encodedSize(resp)} $steps")
+                                        }
+                                    }
                                     val (msgs, msgsVersion) = engineLock.withLock {
                                         // the chat may have been left while this frame waited: not this engine's any more
                                         if (activeStreamConversationId != conversationId) return@withLock null
                                         if (update != null) trajectoryEngine.ingestAgentStateUpdate(update)
-                                        trajectoryEngine.toChatMessages(conversationId) to messagesVersion.incrementAndGet()
+                                        if (historyChunk) ai.antigem.ui.chat.ChatPerf.mark("history applied", "", conversationId)
+                                        ai.antigem.ui.chat.ChatPerf.emit { trajectoryEngine.toChatMessages(conversationId) } to messagesVersion.incrementAndGet()
                                     } ?: return@collect
                                     trajectoryEngine.contextUsage?.let { u ->
                                         if (_contextUsage.value?.let { it.conversationId == conversationId && it.usage == u } != true) {

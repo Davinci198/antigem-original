@@ -213,7 +213,9 @@ class LocalChatBackend(
         }
         syncStreaming()
         backendScope.launch(Dispatchers.IO) {
+            ai.antigem.ui.chat.ChatPerf.mark("request", "read file", id)
             val c = chats.load(id)
+            ai.antigem.ui.chat.ChatPerf.mark("history applied", "read + decoded, messages=${c?.messages?.size}", id)
             if (openId != id) return@launch
             if (c == null) {
                 startNewChat()
@@ -660,8 +662,10 @@ class LocalChatBackend(
     /** The open chat's messages on screen (with the answer being written). */
     private fun emit() {
         val c = chat
-        val list = c?.messages?.map { it.toChatMessage(c.id) }.orEmpty()
-        _messages.value = live?.takeIf { c != null && it.conversationId == c.id }?.let { list + it } ?: list
+        _messages.value = ai.antigem.ui.chat.ChatPerf.emit {
+            val list = c?.messages?.map { it.toChatMessage(c.id) }.orEmpty()
+            live?.takeIf { c != null && it.conversationId == c.id }?.let { list + it } ?: list
+        }
     }
 
     private fun LocalMessage.toChatMessage(chatId: String) = ChatMessage(

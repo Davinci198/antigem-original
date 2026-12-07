@@ -1,5 +1,6 @@
 package ai.antigem.data.agent.dsh
 
+import ai.antigem.ui.chat.ChatPerf
 import ai.antigem.data.agent.opencode.bool
 import ai.antigem.data.agent.opencode.long
 import ai.antigem.data.agent.opencode.obj
@@ -594,8 +595,12 @@ class DshBridgeClient(private val bridge: AgyBridgeService = AgyBridgeService.in
             q.append("&tail=").append(tail)
             if (beforeSeq >= 0) q.append("&before_seq=").append(beforeSeq)
         }
+        val perfStart = if (ChatPerf.on) System.nanoTime() else 0L
         val text = execute(get(q.toString()))
+        val perfFetched = if (ChatPerf.on) System.nanoTime() else 0L
         val r = withContext(Dispatchers.Default) { DshJson.decodeFromString<TranscriptResponse>(text) }
+        if (ChatPerf.on) ChatPerf.net("dsh transcript tail=$tail before=$beforeSeq after=$afterSeq", text.length.toLong(),
+            (perfFetched - perfStart) / 1_000_000, (System.nanoTime() - perfFetched) / 1_000_000)
         if (!r.success) error(r.error ?: "Could not read the chat")
         r.transcript ?: DshTranscriptPage(session = sessionId)
     }

@@ -253,6 +253,7 @@ object ChatFeedCache {
     }
 
     private fun parse(msg: ChatMessage): List<ChatFeedItem> {
+        if (ChatPerf.on) ChatPerf.parses.incrementAndGet()
         val msgItems = mutableListOf<ChatFeedItem>()
         when (msg.role) {
             MessageRole.SUMMARY -> {
@@ -550,12 +551,18 @@ class FeedSnapshot(
     val rows: List<ChatFeedItem>
 ) {
     companion object {
-        fun build(input: FeedInput): FeedSnapshot = FeedSnapshot(
-            input.convKey,
-            input.messages,
-            // the date and model dividers are always on
-            ChatFeedCache.buildFeedItems(input.messages, input.selectedModelId, dividers = true, modelName = input.modelName, voiceCalls = input.voiceCalls)
-        )
+        fun build(input: FeedInput): FeedSnapshot {
+            val t = if (ChatPerf.on) System.nanoTime() else 0L
+            val p = if (ChatPerf.on) ChatPerf.parses.get() else 0
+            val snapshot = FeedSnapshot(
+                input.convKey,
+                input.messages,
+                // the date and model dividers are always on
+                ChatFeedCache.buildFeedItems(input.messages, input.selectedModelId, dividers = true, modelName = input.modelName, voiceCalls = input.voiceCalls)
+            )
+            if (ChatPerf.on) ChatPerf.rows(input.convKey, input.messages.size, snapshot.rows.size, ChatPerf.parses.get() - p, System.nanoTime() - t)
+            return snapshot
+        }
     }
 }
 

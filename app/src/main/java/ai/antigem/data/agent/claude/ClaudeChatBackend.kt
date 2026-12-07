@@ -1312,6 +1312,7 @@ class ClaudeChatBackend(
 
     private suspend fun loadAndAttach(id: String) {
         _isLoadingConversation.value = true
+        ai.antigem.ui.chat.ChatPerf.mark("request", "history", id)
         val res = client.history(id)
         if (attachedId != id) return
         if (ClaudeTranscript.isSubagentId(id)) {
@@ -1323,6 +1324,7 @@ class ClaudeChatBackend(
             transcript.reset(id)
             h.entries.forEach { transcript.applyHistory(it) }
             transcript.finishHistory()
+            ai.antigem.ui.chat.ChatPerf.mark("history applied", "entries=${h.entries.size} live=${h.state.live}", id)
             lastSeq = h.state.buffer_start_seq - 1
             processLive = h.state.live
             // resuming a chat continues on the model it last used (a running process is checked once attached)
@@ -1705,7 +1707,7 @@ class ClaudeChatBackend(
         if (replayUntilSeq != null) return
         val id = attachedId ?: return
         if (store.currentConversation.value?.id != id) return
-        val msgs = transcript.toChatMessages()
+        val msgs = ai.antigem.ui.chat.ChatPerf.emit { transcript.toChatMessages() }
         _messages.value = msgs
         val active = transcript.isTurnActive
         _isTurnActive.value = active

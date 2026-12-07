@@ -657,6 +657,7 @@ class OpenCodeChatBackend(
             transcript.loadHistory(items, active)
             if (olderLeft) olderNotLoaded.add(id) else olderNotLoaded.remove(id)
         }
+        ai.antigem.ui.chat.ChatPerf.mark("history applied", "items=${items.size} pages=${pages + 1} merge=$merge", id)
         transcript.pendingPermissions.clear()
         transcript.pendingForms.clear()
         for (p in perms) permissionOf(p)?.let { transcript.addPermission(it) }
@@ -1276,7 +1277,7 @@ class OpenCodeChatBackend(
 
     private fun emitNow() {
         val id = attachedId ?: return
-        _messages.value = transcript.toChatMessages(id)
+        _messages.value = ai.antigem.ui.chat.ChatPerf.emit { transcript.toChatMessages(id) }
         _pendingPermissions.value = transcript.pendingPermissions.values.toList()
         _isStreaming.value = transcript.isTurnActive
         _notice.value = when {
