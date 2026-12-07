@@ -72,7 +72,9 @@ class OpenCodeChatBackend(
     /** Model and agent picked in this backend become the defaults for new chats (false for Jarvis' own chat). */
     private val rememberChoices: Boolean = true,
     /** Extra permission rules for every chat of this backend (Jarvis' chat: no question forms nobody sees). */
-    private val extraRules: List<JsonObject> = emptyList()
+    private val extraRules: List<JsonObject> = emptyList(),
+    /** Big tool outputs of a loaded history come as previews, read whole when their card is opened (the chat screen's chats only). */
+    private val toolPreviews: Boolean = false
 ) : AgentChatBackend {
 
     override val kind = AgentKind.OPENCODE
@@ -168,8 +170,8 @@ class OpenCodeChatBackend(
     /** Whether the chat [id] has older messages than the ones loaded (read by the prompt list when it opens). */
     override fun hasOlderHistory(id: String): Boolean = id in olderNotLoaded
 
-    /** How many of a chat's newest messages are loaded (absent: [OPEN_MESSAGES]); [loadOlder] raises it. */
-    private val messagesWanted = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    /** About how many chars of a chat's newest messages are loaded (absent: [PAGE_CHARS]); [loadOlder] raises it. */
+    private val charsWanted = java.util.concurrent.ConcurrentHashMap<String, Int>()
     @Volatile private var loadingOlder = false
 
     override fun trimToNewest() {
@@ -179,10 +181,30 @@ class OpenCodeChatBackend(
         backendScope.launch(worker) {
             try {
                 if (attachedId != id || transcript.isTurnActive) return@launch
-                messagesWanted.remove(id)
+                charsWanted.remove(id)
                 reload(id)
             } finally {
                 loadingOlder = false
+            }
+        }
+    }
+
+    /** Cards whose full message is being read (each once at a time). */
+    private val detailsLoading: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    override fun requestToolDetail(toolCall: ToolCall) {
+        if (!toolPreviews || !toolCall.detailPending) return
+        val id = store.currentConversation.value?.id ?: return
+        if (!detailsLoading.add(toolCall.id)) return
+        backendScope.launch(worker) {
+            try {
+                if (attachedId != id) return@launch
+                val msgId = transcript.messageOfTool(toolCall.id) ?: return@launch
+                // OpenCode's own read of one message: whole (no preview)
+                val full = client.get("/session/$id/message/$msgId").getOrNull().obj().o("data") ?: return@launch
+                if (attachedId == id && transcript.applyFullMessage(full)) emitNow()
+            } finally {
+                detailsLoading.remove(toolCall.id)
             }
         }
     }
@@ -194,7 +216,7 @@ class OpenCodeChatBackend(
         backendScope.launch(worker) {
             try {
                 if (attachedId != id) return@launch
-                messagesWanted[id] = (messagesWanted[id] ?: OPEN_MESSAGES) + OLDER_MESSAGES
+                charsWanted[id] = (charsWanted[id] ?: PAGE_CHARS) + PAGE_CHARS
                 reload(id)
             } finally {
                 loadingOlder = false
@@ -636,7 +658,7 @@ class OpenCodeChatBackend(
         _notice.value = null
         _messages.value = emptyList()
         // opened again: its newest messages only, as on a first open
-        messagesWanted.remove(id)
+        charsWanted.remove(id)
         backendScope.launch(worker) {
             attachedId = id
             transcript.reset(id)
@@ -662,18 +684,25 @@ class OpenCodeChatBackend(
         val permsQ = backendScope.async(worker) { client.get("/session/$id/permission").getOrNull().obj().a("data").orEmpty().mapNotNull { it.obj() } }
         val formsQ = backendScope.async(worker) { client.get("/session/$id/form").getOrNull().obj().a("data").orEmpty().mapNotNull { it.obj() } }
         val items = mutableListOf<JsonObject>()
-        // a long chat opens on its newest messages; the screen asks for older ones (loadOlder) as it is scrolled up
-        val wanted = messagesWanted[id] ?: OPEN_MESSAGES
-        var res = client.get("/session/$id/message?limit=${wanted.coerceAtMost(MESSAGE_PAGE)}&order=desc")
+        // a long chat opens on its newest messages, about PAGE_CHARS of them (cut back to a prompt below); the screen
+        // asks for older ones (loadOlder) as it is scrolled up. Messages are asked a few at first, then twice as many.
+        val wanted = charsWanted[id] ?: PAGE_CHARS
+        var size = 0
+        var step = FIRST_MESSAGES
+        // previews of big tool outputs (not after a reply: the card of the turn just shown stays whole)
+        val previewParam = if (toolPreviews && !latestOnly) "&antigem_preview=1" else ""
+        var res = client.getSized("/session/$id/message?limit=$step&order=desc$previewParam")
         var pages = 0
         var merge = false
         // stopped at the page limit with pages left: older messages were not read
         var olderLeft = false
         while (true) {
-            val body = res.getOrElse { e ->
+            val (bodyJson, chars) = res.getOrElse { e ->
                 if (attachedId == id) _conversationError.value = L.agent.openCodeChatBackend.couldNotLoadThisChatMessage(e.message)
                 return
-            }.obj()
+            }
+            val body = bodyJson.obj()
+            size += chars
             val page = body.a("data").orEmpty().mapNotNull { it.obj() }
             items.addAll(page)
             val next = body.o("cursor").str("next")
@@ -684,11 +713,12 @@ class OpenCodeChatBackend(
                 merge = true
                 break
             }
-            if (items.size >= wanted) {
+            if (size >= wanted) {
                 olderLeft = true
                 break
             }
-            res = client.get("/session/$id/message?limit=${(wanted - items.size).coerceIn(1, MESSAGE_PAGE)}&cursor=${java.net.URLEncoder.encode(next, "UTF-8")}")
+            step = (step * 2).coerceAtMost(MESSAGE_PAGE)
+            res = client.getSized("/session/$id/message?limit=$step&cursor=${java.net.URLEncoder.encode(next, "UTF-8")}$previewParam")
         }
         // older messages are left: the loaded part starts at a prompt (a reply is never shown half loaded; newest first)
         if (olderLeft && !merge) {
@@ -1365,9 +1395,10 @@ class OpenCodeChatBackend(
     }
 
     companion object {
-        /** Messages a chat opens with (OpenCode stores one per model step), and how many more each [loadOlder] adds. */
-        private const val OPEN_MESSAGES = 60
-        private const val OLDER_MESSAGES = 60
+        /** About how many chars of messages a chat opens with, and how many more each [loadOlder] adds. */
+        private const val PAGE_CHARS = 400_000
+        /** Messages asked in the first call of a load (OpenCode stores one per model step); then twice as many each call. */
+        private const val FIRST_MESSAGES = 20
         /** Most messages asked in one call. */
         private const val MESSAGE_PAGE = 200
         /** Messages of the open chat (as shown) above which [trimToNewest] goes back to its newest ones. */

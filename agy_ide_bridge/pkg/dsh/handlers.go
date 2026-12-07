@@ -45,6 +45,7 @@ var upgrader = websocket.Upgrader{
 //	GET  /api/dsh/sessions                   chats on disk, newest first (works while dsh is stopped)
 //	GET  /api/dsh/transcript?session=ID[&tail=N[&max_bytes=B][&before_seq=S]|&after_seq=S]   a chat's events, or a
 //	                                         page of them (the last N turns, fewer when bigger than B bytes)
+//	GET  /api/dsh/event?session=ID&seq=S       one event of a chat's log, whole (an opened card whose page had a preview)
 //	GET  /api/dsh/attachment?sha256=HEX      a picture sent in a chat
 //	POST /api/dsh/sessions/{id}/rename {"title"} | /archive {"archived"?} | /delete
 //	/api/dsh/plugins[/…], GET /api/dsh/web[?session=ID]   plugins and browser access (plugins.go)
@@ -93,6 +94,8 @@ func (m *Manager) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "sessions": list})
+	case path == "/event" && r.Method == http.MethodGet:
+		m.handleEvent(w, r)
 	case path == "/transcript" && r.Method == http.MethodGet:
 		m.handleTranscript(w, r)
 	case path == "/attachment" && r.Method == http.MethodGet:
@@ -500,7 +503,31 @@ func (m *Manager) handleTranscript(w http.ResponseWriter, r *http.Request) {
 		fail(w, err)
 		return
 	}
+	// preview=1: big tool results as previews (transcript_preview.go)
+	if q.Get("preview") == "1" {
+		previewTranscript(t)
+	}
 	writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "transcript": t})
+}
+
+// handleEvent answers one event of a chat's log, whole: {"success", "event"}.
+func (m *Manager) handleEvent(w http.ResponseWriter, r *http.Request) {
+	id := r.URL.Query().Get("session")
+	seq, err := strconv.ParseInt(r.URL.Query().Get("seq"), 10, 64)
+	if err != nil || seq < 0 || !sessionIDRe.MatchString(id) {
+		badRequest(w, "expected ?session=ID&seq=S")
+		return
+	}
+	ev, err := m.ReadEvent(r.Context(), id, seq)
+	if err != nil {
+		fail(w, err)
+		return
+	}
+	if ev == nil {
+		writeJSON(w, http.StatusNotFound, map[string]interface{}{"success": false, "error": "no such event"})
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]interface{}{"success": true, "event": ev})
 }
 
 // handleAttachment serves a picture sent in a chat (content-addressed, so it is cached for good).

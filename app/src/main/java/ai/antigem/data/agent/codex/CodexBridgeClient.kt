@@ -117,14 +117,19 @@ class CodexBridgeClient(private val bridge: AgyBridgeService = AgyBridgeService.
     // ---- Codex protocol (relayed)
 
     /** Calls one app-server method; its result (JsonNull when it has none). */
-    suspend fun rpc(method: String, params: JsonElement? = null, timeoutMs: Long? = null): Result<JsonElement> = runCatching {
+    suspend fun rpc(method: String, params: JsonElement? = null, timeoutMs: Long? = null): Result<JsonElement> =
+        rpcSized(method, params, timeoutMs).map { it.first }
+
+    /** [rpc], with the size of the answer in chars (a chat's history is read in pages up to a size). */
+    suspend fun rpcSized(method: String, params: JsonElement? = null, timeoutMs: Long? = null, preview: Boolean = false): Result<Pair<JsonElement, Int>> = runCatching {
         val body = buildJsonObject {
             put("method", method)
             put("params", params ?: JsonObject(emptyMap()))
             timeoutMs?.let { put("timeout_ms", it) }
         }
         val perfStart = if (ChatPerf.on) System.nanoTime() else 0L
-        val text = execute(post("/rpc", body))
+        // preview: big tool outputs of a history page come cut (read whole when a card is opened)
+        val text = execute(post(if (preview) "/rpc?preview=1" else "/rpc", body))
         val perfFetched = if (ChatPerf.on) System.nanoTime() else 0L
         val o = CodexJson.parseToJsonElement(text).obj() ?: error("bad answer from the server")
         if (ChatPerf.on) ChatPerf.net("codex $method", text.length.toLong(), (perfFetched - perfStart) / 1_000_000, (System.nanoTime() - perfFetched) / 1_000_000)
@@ -135,7 +140,7 @@ class CodexBridgeClient(private val bridge: AgyBridgeService = AgyBridgeService.
                 unavailable = o.bool("codex_unavailable") == true
             )
         }
-        o["result"] ?: JsonNull
+        (o["result"] ?: JsonNull) to text.length
     }
 
     /** Answers a waiting request (approval, question) with [result]. */

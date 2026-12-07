@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.decodeFromStream
 import kotlinx.serialization.json.jsonObject
@@ -81,7 +82,7 @@ class ClaudeBridgeClient(
      * A chat's transcript. [full]: everything written so far, also while its process is live (for reading a chat
      * without attaching to it); otherwise a live process' part is left to the session's event stream.
      */
-    suspend fun history(sessionId: String, full: Boolean = false, tailBytes: Long = 0): Result<ClaudeHistoryResponse> {
+    suspend fun history(sessionId: String, full: Boolean = false, tailBytes: Long = 0, previews: Boolean = false): Result<ClaudeHistoryResponse> {
         // a subagent listed by the VS Code bridge: its transcript lives under the chat that ran it
         subagentParents[sessionId]?.let { parent ->
             val agentId = sessionId.removePrefix("agent-")
@@ -90,8 +91,15 @@ class ClaudeBridgeClient(
         }
         // media=refs: pictures come as files of the chat, not base64 (a bridge without it sends them as before)
         // tailBytes: only the newest whole turns whose lines take about that much (a long chat opens on its newest part)
-        return streamed("/sessions/$sessionId/history?media=refs" + (if (full) "&full=1" else "") + (if (tailBytes > 0) "&tail_bytes=$tailBytes" else ""))
+        return streamed("/sessions/$sessionId/history?media=refs" + (if (full) "&full=1" else "") + (if (tailBytes > 0) "&tail_bytes=$tailBytes" else "") +
+            // previews: big tool results cut (read whole with toolResult when a card is opened)
+            (if (previews) "&preview=1" else ""))
     }
+
+    /** The transcript line holding tool call [toolUseId]'s result, in full (its page carried a preview). */
+    suspend fun toolResult(sessionId: String, toolUseId: String): Result<JsonObject> =
+        get<ClaudeToolResultResponse>("/sessions/$sessionId/tool-result?media=refs&tool_use_id=" + java.net.URLEncoder.encode(toolUseId, "UTF-8"))
+            .mapCatching { r -> r.entry?.takeIf { r.success } ?: error(r.error ?: "no tool result") }
 
     /**
      * Like [get], but a successful answer is decoded straight from the network stream: a long chat's history is never

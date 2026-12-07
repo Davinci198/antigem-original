@@ -89,7 +89,9 @@ class DshChatBackend(
     /** Model and effort picked in this backend become the defaults for new chats (false for Jarvis' own chats). */
     private val rememberChoices: Boolean = true,
     /** dsh's questions are answered "cancelled" at once (a chat nobody looks at: Jarvis asks through jarvis_ask). */
-    private val skipQuestions: Boolean = false
+    private val skipQuestions: Boolean = false,
+    /** Big tool results of a loaded page come as previews, read whole when their card is opened (the chat screen's chats only). */
+    private val toolPreviews: Boolean = false
 ) : AgentChatBackend {
 
     override val kind = AgentKind.DSH
@@ -691,7 +693,7 @@ class DshChatBackend(
 
     /** Reads the newest turns of the chat on screen (on [worker]). */
     private suspend fun load(id: String) {
-        val page = client.transcript(id, tail = TAIL_TURNS, maxBytes = PAGE_BYTES).getOrElse { e ->
+        val page = client.transcript(id, tail = TAIL_TURNS, maxBytes = PAGE_BYTES, previews = toolPreviews).getOrElse { e ->
             // a chat that was never written in (opened from a link right after it was made) has no log yet
             if (attachedId == id && e.message?.contains("does not exist") != true) _conversationError.value = L.agent.dshChatBackend.couldNotLoadThisChatMessage(e.message)
             return
@@ -712,13 +714,31 @@ class DshChatBackend(
 
     override fun loadOlder() = loadOlderHistory()
 
+    /** Cards whose full result is being read (each once at a time). */
+    private val detailsLoading: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    override fun requestToolDetail(toolCall: ToolCall) {
+        if (!toolPreviews || !toolCall.detailPending) return
+        val id = attachedId ?: return
+        if (!detailsLoading.add(toolCall.id)) return
+        backendScope.launch(worker) {
+            try {
+                val seq = transcript.resultSeqOf(toolCall.id) ?: return@launch
+                val ev = client.event(id, seq).getOrNull() ?: return@launch
+                if (attachedId == id && transcript.replaceEvent(ev)) emitNow()
+            } finally {
+                detailsLoading.remove(toolCall.id)
+            }
+        }
+    }
+
     override fun trimToNewest() {
         val id = attachedId ?: return
         if (_loadingOlder.value || transcript.isTurnActive || _messages.value.size <= TRIM_MESSAGES) return
         _loadingOlder.value = true
         backendScope.launch(worker) {
             try {
-                val page = client.transcript(id, tail = TAIL_TURNS, maxBytes = PAGE_BYTES).getOrNull() ?: return@launch
+                val page = client.transcript(id, tail = TAIL_TURNS, maxBytes = PAGE_BYTES, previews = toolPreviews).getOrNull() ?: return@launch
                 if (attachedId != id || transcript.isTurnActive) return@launch
                 // a fresh transcript with the newest page only (made on this thread: no update sees it half made)
                 transcript = DshTranscript(id).also { it.loadHistory(page, active = id in running) }
@@ -742,7 +762,7 @@ class DshChatBackend(
                     withContext(Dispatchers.Main) { onDone(false) }
                     return@launch
                 }
-                val page = client.transcript(id, tail = TAIL_TURNS, beforeSeq = transcript.firstSeq, maxBytes = PAGE_BYTES).getOrNull()
+                val page = client.transcript(id, tail = TAIL_TURNS, beforeSeq = transcript.firstSeq, maxBytes = PAGE_BYTES, previews = toolPreviews).getOrNull()
                 if (page == null || attachedId != id) {
                     withContext(Dispatchers.Main) { onDone(false) }
                     return@launch

@@ -9,7 +9,7 @@ first when picking the work up.
 | 1 · Shared screen code | done in code 2026-12-07 (1.1, 1.2, 1.3, 1.4, 1.7 partly; 1.5, 1.6 not needed so far); not phone-tested |
 | 2 · Per-update costs | main items done in code 2026-12-07; not phone-tested |
 | 3 · Windowed backends | done in code 2026-12-07 for all 5 agents (open on newest part, load older, trim); not phone-tested |
-| 4 · Previews + details | not started |
+| 4 · Previews + details | in progress 2026-12-07: Claude, Codex, OpenCode done in code; dsh written (last compile not run); Antigravity not started |
 | 5 · Cold-start cache (optional) | not decided |
 
 ## Decisions (see 00-README.md § Decisions)
@@ -188,6 +188,47 @@ What the numbers say:
 - [ ] disk tails
 
 ## Changes to the plan
+
+### Where to continue (state at the end of 2026-12-07)
+
+**Option 2 (done, compiled):** Codex and OpenCode also load by size: newest whole turns up to ~400 K chars
+(`PAGE_CHARS`), asked in growing steps (Codex 3, 6, 12… turns; OpenCode 20, 40, 80… messages); `loadOlder` +400 K;
+the Codex refresh after a reply asks 3 turns. Clients got `rpcSized` / `getSized`.
+
+**Phase 4 (previews of big tool outputs, full text when a card is opened):**
+- Shared bridge package `agy_ide_bridge/pkg/preview`: `Text` (first 4 KB + last 1 KB with "⋯ N KB more ⋯", never
+  inside a UTF-8 character), `Cut` (long strings in a JSON value, with skipped keys), `CutArray` (first 150 + last 20
+  entries with a marker), `FullSizeKey` = `antigem_full_size`.
+- App: `AgentChatBackend.requestToolDetail(toolCall)`; `ChatViewModel` init sets `ToolDetailRequests.handler` to the
+  open chat's backend (Antigravity's own handler moved there: `AgyChatBackend.requestToolDetail` = `loadFullStep`).
+  Each backend has `toolPreviews` (constructor, default false); only `ChatViewModel`'s backends pass true, so Jarvis,
+  Teams, export and memory sync keep full outputs. A card opened while `detailPending` asks once; the backend puts the
+  full result into its transcript and emits.
+- **Claude — done, compiled, Go tests pass.** Bridge `history_preview.go`: `/history?…&preview=1` cuts tool_result
+  content and `toolUseResult` strings (skips `structuredPatch`, `type`, picture `source`), adds the size;
+  `GET /sessions/{id}/tool-result?tool_use_id=X` returns that line whole. App: `ClaudeTranscript.applyFullResult`
+  re-applies the line (keeps `lastEventUuid` / skill marker); `ToolState.detailPending`.
+- **Codex — done, compiled, Go test passes.** Bridge `turns_preview.go`: `/rpc?preview=1` cuts tool items of
+  `thread/turns/list` (commandExecution, fileChange, mcpToolCall, dynamicToolCall; never replies, reasoning, prompts,
+  command, paths). App: previews only on full loads (not the refresh after a reply); detail = Codex's own
+  `thread/items/list` for the item's turn → `CodexTranscript.applyFullItem`.
+- **OpenCode — done, compiled, Go test passes.** Bridge `messages_preview.go`: the proxy, for `GET /session/{id}/message`
+  with `antigem_preview=1` (removed before OpenCode sees it), cuts tool parts. App: detail = OpenCode's
+  `GET /session/{id}/message/{messageID}` → `OpenCodeTranscript.applyFullMessage`.
+- **DeepSeek Harness — written, NOT compiled yet** (the compile was stopped). Bridge `transcript_preview.go` (Go test
+  passes): `/transcript?…&preview=1` cuts `tool/result` events (content texts, edit texts; `meta.lines`,
+  `meta.paths`, grep `matches` arrays keep first 150 + last 20); `GET /api/dsh/event?session=&seq=` returns one event
+  whole. App: `DshBridgeClient.event`, `previews` flag on `transcript()`, `DshTranscript.resultSeqOf` / `replaceEvent`,
+  `ToolResult.preview` → `detailPending`, `DshChatBackend.requestToolDetail`. **First step next time:** run
+  `./gradlew :app:compileDebugKotlin` (the last error, a missing `import ai.antigem.data.agent.opencode.o` in
+  `DshBridgeClient.kt`, is fixed but not recompiled).
+- **Antigravity — not started.** Plan 4.5: in `TrajectoryEngine`, outputs above the preview size become previews with
+  `detailPending` (the full step is already fetched by `loadFullStep` when a card opens); cap `fullSteps` /
+  `toolImageCache`.
+
+**Then:** build + install the debug app (the debug build compiles the bridge from this repo) and test each agent:
+open time, scroll to the top and back, streaming, opening a big tool card (full text after a moment), Copy output,
+export, Jarvis read chat. Unit test `NumberedLinesTest` written, not run.
 
 ### Fixes, 2026-12-07 (user: fix everything first, test at the end; no before/after comparison wanted)
 

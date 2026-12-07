@@ -348,6 +348,19 @@ class DshTranscript(var sessionId: String = "") {
         it.str("type") == "user/message" && it.o("data").str("id") == messageId
     }?.let { textOf(it.o("data").a("content")) }
 
+    /** The log seq of the result of the tool shown as card [toolId] (null: none). */
+    fun resultSeqOf(toolId: String): Long? = events.values.firstOrNull { ev ->
+        ev.str("type") == "tool/result" && (ev.o("data").o("message").str("toolCallId") ?: ev.o("data").str("callId"))?.let { safeId(it) } == toolId
+    }?.long("seq")
+
+    /** [ev] is a logged event in full (a card whose result came as a preview was opened): it replaces the preview. */
+    fun replaceEvent(ev: JsonObject): Boolean {
+        val seq = ev.long("seq") ?: return false
+        if (!events.containsKey(seq * 4)) return false
+        events[seq * 4] = ev
+        return true
+    }
+
     /** The child chat a subagent call ran in, by the call's [name] (`subagent/catalog`). */
     fun childIds(): Set<String> = events.values.filter { it.str("type") == "subagent/catalog" }.mapNotNull { it.o("data").str("childId") }.toSet()
 
@@ -356,7 +369,9 @@ class DshTranscript(var sessionId: String = "") {
     private class ToolResult(
         val text: String, val isError: Boolean, val errorReason: String?, val meta: JsonObject?, val content: JsonArray?, val time: Long?, val ref: Any,
         /** dsh's error class ("AbortError" when the turn was stopped). */
-        val errorName: String? = null
+        val errorName: String? = null,
+        /** The event came cut (a page's preview): opening the card reads it whole ([replaceEvent]). */
+        val preview: Boolean = false
     )
 
     /** One reply in the making: the events between two user messages (or a turn's end). */
@@ -407,7 +422,7 @@ class DshTranscript(var sessionId: String = "") {
                     val id = m.str("toolCallId") ?: d.str("callId") ?: continue
                     val r = (lastResults[ev] as? ToolResult) ?: ToolResult(textOf(m.a("content")), m.bool("isError") == true,
                         d.o("error")?.let { it.str("message") ?: it.str("reason") ?: it.str("name") }, d.o("meta"), m.a("content"), ev.long("time"), ev,
-                        d.o("error").str("name") ?: d.o("error").str("code"))
+                        d.o("error").str("name") ?: d.o("error").str("code"), ev.containsKey("antigem_full_size"))
                     nextResults[ev] = r
                     results[id] = r
                 }
@@ -870,7 +885,7 @@ class DshTranscript(var sessionId: String = "") {
                  st: String = status) =
             ToolCall(id = id, name = shownName, toolType = type, command = command, status = st, output = out,
                 exitCode = exit, durationMs = duration, interactionType = "dsh", filePath = filePath, firstLine = firstLine,
-                createdFile = created, images = images, linkedConversationId = linked)
+                createdFile = created, images = images, linkedConversationId = linked, detailPending = res?.preview == true)
         val n = name.lowercase()
         return when {
             n == "bash" -> card(ToolType.BASH, arg("command") ?: rawArgs)

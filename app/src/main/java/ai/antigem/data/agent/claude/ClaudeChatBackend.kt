@@ -50,7 +50,9 @@ class ClaudeChatBackend(
     private val backendScope: CoroutineScope,
     private val store: ChatSessionStore,
     private val prefs: ClaudePreferences,
-    private val client: ClaudeBridgeClient = ClaudeBridgeClient()
+    private val client: ClaudeBridgeClient = ClaudeBridgeClient(),
+    /** Big tool outputs come as previews, read whole when their card is opened (the chat screen's chats only). */
+    private val toolPreviews: Boolean = false
 ) : AgentChatBackend {
 
     override val kind = AgentKind.CLAUDE
@@ -492,6 +494,25 @@ class ClaudeChatBackend(
 
     override fun hasOlderHistory(id: String): Boolean = id in olderNotLoaded
 
+    /** Tool calls whose full result is being read (each once at a time). */
+    private val detailsLoading: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
+
+    override fun requestToolDetail(toolCall: ToolCall) {
+        if (!toolPreviews || !toolCall.detailPending) return
+        val id = store.currentConversation.value?.id ?: return
+        if (!detailsLoading.add(toolCall.id)) return
+        backendScope.launch(worker) {
+            try {
+                val entry = client.toolResult(id, toolCall.id).getOrNull() ?: return@launch
+                if (attachedId != id) return@launch
+                transcript.applyFullResult(entry)
+                emitNow()
+            } finally {
+                detailsLoading.remove(toolCall.id)
+            }
+        }
+    }
+
     /**
      * Reads the chat's history again with a bigger page and shows it (the turns already shown stay, the older ones come
      * before them). Only while no Claude process runs for it: a live process' part comes from its event stream, which
@@ -516,7 +537,7 @@ class ClaudeChatBackend(
         backendScope.launch(worker) {
             try {
                 if (attachedId != id || processLive) return@launch
-                val h = client.history(id, tailBytes = bytes).getOrNull() ?: return@launch
+                val h = client.history(id, tailBytes = bytes, previews = toolPreviews).getOrNull() ?: return@launch
                 if (attachedId != id || processLive || transcript.isTurnActive) return@launch
                 historyBytes[id] = bytes
                 transcript.reset(id)
@@ -1362,7 +1383,7 @@ class ClaudeChatBackend(
         _isLoadingConversation.value = true
         ai.antigem.ui.chat.ChatPerf.mark("request", "history", id)
         // a long chat opens on its newest turns (older ones: loadOlder)
-        val res = client.history(id, tailBytes = historyBytes[id] ?: PAGE_BYTES)
+        val res = client.history(id, tailBytes = historyBytes[id] ?: PAGE_BYTES, previews = toolPreviews)
         if (attachedId != id) return
         if (ClaudeTranscript.isSubagentId(id)) {
             res.onSuccess { h -> showSubagent(id, h) }

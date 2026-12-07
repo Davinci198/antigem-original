@@ -109,9 +109,10 @@ class AgyChatBackend(
         trajectoryEngine.modelDisplayName = { id ->
             _availableModels.value.firstOrNull { it.id == id || it.key == id }?.displayName?.takeIf { it.isNotBlank() } ?: id
         }
-        // an opened card whose step came without its detail reads that one step (see loadFullStep)
-        ai.antigem.domain.model.ToolDetailRequests.handler = { loadFullStep(it) }
     }
+
+    // an opened card whose step came without its detail reads that one step (asked through the chat's ViewModel)
+    override fun requestToolDetail(toolCall: ai.antigem.domain.model.ToolCall) = loadFullStep(toolCall)
 
     private val _enabledModelIds = MutableStateFlow<Set<String>?>(null)
     val enabledModelIds: StateFlow<Set<String>?> = _enabledModelIds.asStateFlow()

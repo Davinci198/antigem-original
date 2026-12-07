@@ -45,4 +45,10 @@ interface AgentChatBackend {
      * reply runs; does nothing when the chat is small, busy or loading.
      */
     fun trimToNewest() {}
+
+    /**
+     * A card of the open chat whose output came cut ([ToolCall.detailPending]: a preview, or Antigravity's step without
+     * its detail) was opened: read that one result in full and show it. Does nothing for an agent without previews.
+     */
+    fun requestToolDetail(toolCall: ai.antigem.domain.model.ToolCall) {}
 }

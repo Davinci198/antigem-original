@@ -388,6 +388,13 @@ data class ClaudeHistoryResponse(
 )
 
 @Serializable
+data class ClaudeToolResultResponse(
+    val success: Boolean = false,
+    val entry: JsonObject? = null,
+    val error: String? = null
+)
+
+@Serializable
 data class ClaudeModelInfo(
     val value: String,
     val resolvedModel: String? = null,

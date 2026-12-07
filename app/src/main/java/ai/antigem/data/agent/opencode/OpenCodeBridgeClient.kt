@@ -148,6 +148,12 @@ class OpenCodeBridgeClient(private val bridge: AgyBridgeService = AgyBridgeServi
     }
 
     suspend fun get(path: String) = api("GET", path)
+
+    /** [get], with the size of the answer in chars (a chat's messages are read in pages up to a size). */
+    suspend fun getSized(path: String): Result<Pair<JsonElement, Int>> = runCatching {
+        val text = execute(Request.Builder().url(url("/x$path")).get().build())
+        (if (text.isBlank()) JsonNull else OpenCodeJson.parseToJsonElement(text)) to text.length
+    }
     suspend fun post(path: String, body: JsonElement? = null) = api("POST", path, body)
 
     /**
