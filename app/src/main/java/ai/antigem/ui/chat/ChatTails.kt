@@ -64,6 +64,8 @@ internal object ChatTails {
     private class Showing(val chatId: String, val messages: List<ChatMessage>) {
         /** Its agent was seen loading the chat: when that ends without messages, the tail goes. */
         var sawLoading = false
+        /** The tail's message ids: the agent's list holds its history once one of them is in it. */
+        val ids: Set<String> by lazy { messages.mapTo(HashSet()) { it.id } }
     }
     @Volatile private var showing: Showing? = null
     /** The tail shown, until the agent's first messages for the chat are compared with it ([merged]). */
@@ -96,6 +98,13 @@ internal object ChatTails {
         loadingNow = loading
         if (id == null) return msgs
         if (msgs.isNotEmpty() && msgs.last().conversationId == id) {
+            val s = showing
+            if (s != null && loading && msgs.none { it.id in s.ids }) {
+                // the agent has only what was sent while it loads the chat (a prompt), not its history yet: shown
+                // under the tail until the history comes (it is not kept as the chat's tail either)
+                s.sawLoading = true
+                return s.messages + msgs
+            }
             lastSeen = msgs
             if (showing != null) {
                 showing = null

@@ -1212,6 +1212,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      */
     fun hasOlderMessages(id: String): Boolean = id.isNotBlank() && (ChatTails.isShowing(id) || backendOf(openAgentOf(id)).hasOlderHistory(id))
 
+    /**
+     * The chat screen's question: the open chat's agent holds older messages it can load now (its loader row on top).
+     * Not while the chat shows its kept tail: nothing can be loaded before the agent has the chat (a cut tail has the
+     * loader row from its row window anyway), and a short chat must not show one for that moment.
+     */
+    fun hasOlderToLoad(id: String): Boolean = id.isNotBlank() && !ChatTails.isShowing(id) && backendOf(openAgentOf(id)).hasOlderHistory(id)
+
     /** Asks the open chat's agent for its older messages (see [hasOlderMessages]; not while it is still loading the chat). */
     fun loadOlderMessages(id: String) {
         if (id.isNotBlank() && !ChatTails.isShowing(id)) backendOf(openAgentOf(id)).loadOlder()

@@ -260,6 +260,11 @@ the Codex refresh after a reply asks 3 turns. Clients got `rpcSized` / `getSized
   `onTrimMemory`: UI hidden → the open chat's tail is written; background / low → memory tails dropped (disk stays).
   Chat delete → `ChatTails.forget` (memory + file). Not cleared on logout / account switch (a tail only shows for a
   chat id that is opened, i.e. in the list).
+- Two follow-ups (same day): the screen asks `hasOlderToLoad` (the agent only, never while a tail shows) for its
+  loader row / older loads, so a short chat shows no "loading earlier messages" row while it loads (readers keep
+  `hasOlderMessages`, true while a tail shows). A prompt sent while the agent still loads the chat (its list then holds
+  only that prompt, none of the tail's ids) is shown under the tail until the history comes or the load ends, instead
+  of replacing it; that list is not kept as the chat's tail.
 
 **Then:** build + install the debug app (the debug build compiles the bridge from this repo) and test each agent:
 open time, scroll to the top and back, streaming, opening a big tool card (full text after a moment), Copy output,

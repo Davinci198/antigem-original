@@ -1270,7 +1270,7 @@ fun ChatScreen(
     SideEffect { FeedWindow.current = feedWindow }
     val rowTopId = feedWindow.topFor(messages)
     // the agent loaded only the newest part of a long chat (its older messages come as the list nears the top)
-    val olderOnServer = messages.isNotEmpty() && viewModel.hasOlderMessages(convKey)
+    val olderOnServer = messages.isNotEmpty() && viewModel.hasOlderToLoad(convKey)
     val feedInput = remember(convKey, messages, selectedModelId, modelNameOf, voiceCallItems, rowTopId, olderOnServer) {
         FeedInput(convKey, messages, selectedModelId, modelNameOf, voiceCallItems, rowTopId, olderOnServer)
     }
@@ -1340,7 +1340,7 @@ fun ChatScreen(
         snapshotFlow { listState.firstVisibleItemIndex to listState.layoutInfo.totalItemsCount }.collect { (first, total) ->
             if (total == 0 || first > FeedWindow.PREFETCH_ROWS) return@collect
             if (feedWindow.hasAbove) feedWindow.loadEarlier(windowMessages, listState)
-            else if (viewModel.hasOlderMessages(chatId)) {
+            else if (viewModel.hasOlderToLoad(chatId)) {
                 // every loaded message has rows: the agent loads the next older part
                 feedWindow.keepInPlace(listState)
                 viewModel.loadOlderMessages(chatId)
