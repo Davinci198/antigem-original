@@ -316,6 +316,28 @@ the Codex refresh after a reply asks 3 turns. Clients got `rpcSized` / `getSized
   reconnect does not drop loaded pages. Likely cause, to confirm on the phone: an agent says older exists when what is
   left shows nothing (Claude lines before the first prompt, a next-page cursor to an empty page, hidden Antigravity
   steps): the loader shows at the real top, the load adds no row, the flag goes false, the loader goes.
+- **Messages and "loading" in one update (fix of the blank flash, phone-tested 19 opens, 2026-12-07):** the trace
+  showed the agent's "done loading" reaching the view model ~70–200 ms before its messages (two separate byAgent
+  flows): `ChatTails.pick` dropped the kept tail ("load ended with nothing"), the screen showed the empty new-chat view,
+  then `lastFeed` kept those empty rows. Fixes: `ChatViewModel.screenFeed` makes messages + loading in one combine
+  (`messages` / `isLoadingConversation` derive from it; the screen paces the pair, `pacedMessages` on `ScreenFeed`);
+  `ChatTails`: "done" without the open chat's messages still counts as loading for `GRACE_MS` (800 ms, recheck via
+  `version`), the kept tail stays meanwhile; `lastFeed` never keeps an empty set. Claude handover now "same content 6".
+- **Worst cases checked (2026-12-07):** Claude / Codex / dsh pages are whole turns (at least the newest), so a page
+  always starts at its prompt; one huge turn loads whole (as before paging). OpenCode can start without its prompt (a
+  turn > 400 K chars): replies shown, loader on top, ids are OpenCode's (stable). Antigravity pages are cut at 120 steps
+  and usually start mid-reply: the reply's id comes from its prompt's step (`conv_<prompt+1>`, `conv_0` without it),
+  so it changed when older steps came; phone log: anchor on `steps_block_…_0_0`, `index=-1`, list stuck at the top.
+  Fixes: (1) `TrajectoryEngine.ingestInitialFullSync` leaves out a page's steps before its first prompt (`hiddenBelow`;
+  later frames skip them; a page without a prompt keeps everything; histories from step 0 never cut); (2) the anchor
+  (`FeedWindowState.keepInPlace` / `anchorFor`) keeps up to 8 visible message rows (no loader, no divider) on **every**
+  older-rows request, not only at row 0: the phone showed `LazyList` loses its place when an older page puts > ~100
+  rows above (its key lookup covers only the nearest items; 169 → 394 rows jumped from `footer_209` to `footer_65`);
+  waits while the first row is at its old index under the loader, else the first row still there goes back, else it
+  is dropped (never left waiting); `dropAnchor` when the list leaves the top part; (3) a kept tail over 1 M chars is
+  not held in memory (`MEMORY_MAX_CHARS`; its file keeps what fits). Phone: Antigravity slow scroll (prompt row 27 →
+  252, same place), fast fling to the real top (one load, put back, stops at `older=false`), Claude (window + 3 pages,
+  each put back, 545 rows) and OpenCode (window + 1 page, stops at the top) all fine.
 - Debug traces kept (debug builds only): `list +Nms …` (6 s after an open, 15 s after a jump press), `near top`,
   `keepInPlace`, `anchor waits` / `anchor scroll`, `window loadEarlier`, `agent loadOlder`, `jump button`.
 - Seen in the same logs, not fixed yet: (a) Claude messages never compare equal at the handover (`stepIndex` is

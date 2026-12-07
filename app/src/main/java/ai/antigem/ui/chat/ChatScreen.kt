@@ -1374,6 +1374,8 @@ fun ChatScreen(
         snapshotFlow { listState.firstVisibleItemIndex to listState.layoutInfo.totalItemsCount }.collect { (first, total) ->
             if (total == 0 || first > FeedWindow.PREFETCH_ROWS) {
                 askedAtTotal = -1
+                // (left the top part before the older rows came: nothing to put back later)
+                if (first > FeedWindow.PREFETCH_ROWS * 3) feedWindow.dropAnchor()
                 return@collect
             }
             val now = android.os.SystemClock.uptimeMillis()
@@ -1384,6 +1386,7 @@ fun ChatScreen(
             }
             askedAtTotal = total
             askedAt = now
+            if (ChatPerf.on) ChatPerf.traceFor(6_000)
             if (ChatPerf.tracing()) Log.d("CHAT_PERF", "near top: first=$first total=$total window above=${feedWindow.hasAbove} agent older=${viewModel.hasOlderToLoad(chatId)}")
             if (feedWindow.hasAbove) feedWindow.loadEarlier(windowMessages, listState)
             else if (viewModel.hasOlderToLoad(chatId)) {

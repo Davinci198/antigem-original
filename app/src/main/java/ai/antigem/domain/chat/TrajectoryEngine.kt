@@ -155,6 +155,8 @@ class TrajectoryEngine(
         private set
 
     private var activeTurnStartStep: Int = 0
+    /** Steps below this one are the part of a reply left out at a page's start (see ingestInitialFullSync); 0: none. */
+    private var hiddenBelow: Int = 0
     private var pendingUserTurn: ChatTurn.User? = null
 
     /** Last frame's `fully_idle`: nothing (model, subagents, background work) is running in the conversation. */
@@ -378,6 +380,7 @@ class TrajectoryEngine(
         stepBlocksCache = java.util.IdentityHashMap()
         messageCache = java.util.IdentityHashMap()
         firstSeenAt.clear()
+        hiddenBelow = 0
         _turns.value = emptyList()
         _artifacts.value = emptyList()
     }
@@ -612,8 +615,8 @@ class TrajectoryEngine(
     fun ingestStepsDirect(steps: List<Step>, convId: String = ""): List<ChatMessage> {
         reset(convId, force = true)
         ingestInitialFullSync(
-            indices = steps.indices.toList(),
-            steps = steps,
+            pageIndices = steps.indices.toList(),
+            pageSteps = steps,
             cascadeRunning = false
         )
         finalizeActiveTurn()
@@ -623,7 +626,23 @@ class TrajectoryEngine(
     /**
      * Parses Chunk 0 (the complete historical trajectory) into completed turns.
      */
-    private fun ingestInitialFullSync(indices: List<Int>, steps: List<Step>, cascadeRunning: Boolean) {
+    private fun ingestInitialFullSync(pageIndices: List<Int>, pageSteps: List<Step>, cascadeRunning: Boolean) {
+        // A page of the chat's newest steps (the stream asks for the last ones only) usually starts inside a reply. That
+        // reply's steps before the page's first prompt are left out until older steps load: its message id is made from
+        // its prompt's step, so shown without its prompt it had another id, which changed when the older steps came (its
+        // rows changed keys, and the list could not keep its place). A page without any prompt (one reply longer than
+        // the page) keeps all of it. A history from the first step (export, Jarvis, a whole chat) is never cut.
+        hiddenBelow = 0
+        var indices = pageIndices
+        var steps = pageSteps
+        if ((pageIndices.firstOrNull() ?: 0) > 0) {
+            val firstPrompt = pageSteps.indexOfFirst { it.type == CortexStepType.CORTEX_STEP_TYPE_USER_INPUT || it.user_input != null }
+            if (firstPrompt > 0 && pageIndices.size == pageSteps.size) {
+                hiddenBelow = pageIndices[firstPrompt]
+                indices = pageIndices.drop(firstPrompt)
+                steps = pageSteps.drop(firstPrompt)
+            }
+        }
         val savedPending = pendingUserTurn
         completedTurns.clear()
         activeStepsMap.clear()
@@ -691,6 +710,8 @@ class TrajectoryEngine(
 
         for (i in steps.indices) {
             val stepIndex = indices.getOrNull(i) ?: (activeTurnStartStep + i)
+            // a step of the reply left out at the page's start (see ingestInitialFullSync): not shown until it loads whole
+            if (stepIndex < hiddenBelow) continue
             val step = steps[i]
 
             if (step.type == CortexStepType.CORTEX_STEP_TYPE_USER_INPUT || step.user_input != null) {

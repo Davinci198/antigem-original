@@ -41,6 +41,8 @@ internal object ChatTails {
      */
     private const val FILE_CHARS = 160 shl 10
     private const val FILE_MAX_CHARS = 1 shl 20
+    /** A chat's newest part bigger than this is not kept in memory when it is left (only its file, cut to fit). */
+    private const val MEMORY_MAX_CHARS = 1L shl 20
     /** How long a chat whose agent said "done loading" still waits for that agent's messages before it counts as empty. */
     private const val GRACE_MS = 800L
 
@@ -200,8 +202,11 @@ internal object ChatTails {
 
     private fun keep(chatId: String, agent: AgentKind, msgs: List<ChatMessage>) {
         val tail = tailOf(chatId, agent, msgs) ?: return
+        // a huge newest part (one reply that ran for hours: the tail cannot start later than its prompt) is not held in
+        // memory after the chat is left; its file keeps what fits (see write)
+        val big = charsOf(tail.messages) > MEMORY_MAX_CHARS
         synchronized(memory) {
-            memory[chatId] = tail
+            if (big) memory.remove(chatId) else memory[chatId] = tail
             while (memory.size > KEPT_IN_MEMORY) memory.remove(memory.keys.first())
         }
         // its rows start at the tail's first message when it is opened again (the agent's page holds it too)
@@ -234,6 +239,12 @@ internal object ChatTails {
         var any = false
         val out = msgs.map { m -> s[m]?.also { any = true } ?: m }
         return if (any) out else msgs
+    }
+
+    /** About how big [msgs] are in memory, in chars (their texts and tool outputs). */
+    private fun charsOf(msgs: List<ChatMessage>): Long = msgs.sumOf { m ->
+        m.content.length.toLong() + (m.thoughtText?.length ?: 0) + (m.rawContent?.length ?: 0) + (m.rawPayload?.length ?: 0) +
+            m.toolCalls.sumOf { it.output.length.toLong() + it.command.length }
     }
 
     /** Debug log: which fields of a kept message [a] and the agent's [b] differ (tool calls: which of their fields). */

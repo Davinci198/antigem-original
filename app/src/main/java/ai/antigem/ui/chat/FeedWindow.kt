@@ -37,6 +37,8 @@ internal object FeedWindow {
     const val START_MESSAGES = 30
     const val MORE_MESSAGES = 40
     const val PREFETCH_ROWS = 40
+    /** Rows under the loader remembered to put the list back after older rows came (see FeedWindowState.keepInPlace). */
+    const val ANCHOR_ROWS = 8
     /** Older rows asked for and not come after this long (the agent had nothing, a load failed): asked for again. */
     const val ASK_AGAIN_MS = 5_000L
     /** How long the end of an idle chat is on screen before its rows and messages go back to its newest part. */
@@ -98,7 +100,11 @@ internal class FeedWindowState(val convKey: String, private var chosen: Boolean,
     /** Bumped when [topId] moves up: the screen reads it, so it builds the rows again. */
     private var version by mutableIntStateOf(0)
 
-    private class Anchor(val key: Any, val offset: Int)
+    /**
+     * The rows under the loader when older rows were asked for (top first, dividers left out) and where each was on
+     * screen. Several, not one: a row can be gone once the older rows are in (it folded into a pill, its key changed).
+     */
+    private class Anchor(val rows: List<Pair<Any, Int>>, val firstIndex: Int)
     private var anchor: Anchor? = null
 
     /** The message the rows of [messages] start at (picked the first time the chat has messages). */
@@ -141,17 +147,19 @@ internal class FeedWindowState(val convKey: String, private var chosen: Boolean,
     }
 
     /**
-     * Rows are about to come above the loaded ones (here or from the agent): when the loader row is on screen (a fling
-     * reached the top), the row under it is put back where it is now once they exist ([anchorFor]).
+     * Rows are about to come above the loaded ones (here or from the agent): the rows on screen now are put back where
+     * they are once those exist ([anchorFor]). Called again while they are on their way, so a list still moving is put
+     * back where it got to.
      */
     fun keepInPlace(listState: LazyListState) {
         val visible = listState.layoutInfo.visibleItemsInfo
-        if (visible.firstOrNull()?.index == 0) {
-            // a message's row, never a divider: a day's divider moves up with older rows of the same day, so it would be
-            // right under the loader again, the list never put back, and every older page loaded one after another
-            visible.drop(1).firstOrNull { (it.key as? String)?.startsWith("divider_") != true }?.let { anchor = Anchor(it.key, it.offset) }
-        }
-        if (ChatPerf.tracing()) android.util.Log.d("CHAT_PERF", "keepInPlace: first=${visible.firstOrNull()?.index} anchor=${anchor?.key}/${anchor?.offset}")
+        // the rows on screen now, wherever the list is near its top (an older page can put hundreds of rows above them,
+        // and the list itself keeps its place by key only within about a hundred rows); messages' rows only: never the
+        // loader, never a divider (a day's divider moves up with older rows of the same day)
+        val under = visible.filter { it.key != ChatFeedItem.OlderLoader.key && (it.key as? String)?.startsWith("divider_") != true }
+            .take(FeedWindow.ANCHOR_ROWS)
+        if (under.isNotEmpty()) anchor = Anchor(under.map { it.key to it.offset }, under.first().index)
+        if (ChatPerf.tracing()) android.util.Log.d("CHAT_PERF", "keepInPlace: first=${visible.firstOrNull()?.index} anchor=${anchor?.rows?.firstOrNull()}")
     }
 
     /**
@@ -172,17 +180,38 @@ internal class FeedWindowState(val convKey: String, private var chosen: Boolean,
         return true
     }
 
+    /** The list left the part near its top: a place kept for rows that did not come yet is forgotten (it must not move the list later). */
+    fun dropAnchor() {
+        anchor = null
+    }
+
     /** Index and scroll offset that put the row under the loader back where it was, once the new rows exist. */
     fun anchorFor(rows: List<ChatFeedItem>): Pair<Int, Int>? {
         val a = anchor ?: return null
-        val index = rows.indexOfFirst { it.key == a.key }
-        // the rows were not built yet: keep waiting (they come with a later list)
-        if (index < 0 || rows.firstOrNull() === ChatFeedItem.OlderLoader && index == 1) {
-            if (ChatPerf.tracing()) android.util.Log.d("CHAT_PERF", "anchor waits: key=${a.key} index=$index rows=${rows.size} first=${rows.firstOrNull()?.key}")
+        val firstKey = a.rows.first().first
+        val firstIndex = rows.indexOfFirst { it.key == firstKey }
+        if (firstIndex == a.firstIndex) {
+            // the older rows were not built yet (they come with a later list)
+            if (rows.firstOrNull() === ChatFeedItem.OlderLoader) {
+                if (ChatPerf.tracing()) android.util.Log.d("CHAT_PERF", "anchor waits: key=$firstKey rows=${rows.size}")
+                return null
+            }
+            // nothing came above them (nothing older was left): nothing to put back
+            anchor = null
             return null
         }
+        // the first of those rows that is still there goes back where it was
+        for ((key, offset) in a.rows) {
+            val index = if (key == firstKey) firstIndex else rows.indexOfFirst { it.key == key }
+            if (index >= 0) {
+                anchor = null
+                return index to -offset
+            }
+        }
+        // none of them is there any more: given up, so it can never move the list later (when such a key comes back)
+        if (ChatPerf.tracing()) android.util.Log.d("CHAT_PERF", "anchor dropped: none of ${a.rows.size} rows is there (rows=${rows.size})")
         anchor = null
-        return index to -a.offset
+        return null
     }
 }
 
