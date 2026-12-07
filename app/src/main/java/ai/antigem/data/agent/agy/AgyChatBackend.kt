@@ -2607,19 +2607,6 @@ class AgyChatBackend(
             return
         }
         lastStreamUpdateTime = now
-        // Auto-extract chat title if present
-        if (content.contains("<chat_title>", ignoreCase = true)) {
-            val titleMatch = Regex("<chat_title>([\\s\\S]*?)</chat_title>", RegexOption.IGNORE_CASE).find(content)
-            if (titleMatch != null) {
-                val extractedTitle = titleMatch.groupValues[1].trim().replace("\"", "").replace("'", "")
-                val conv = _currentConversation.value
-                if (conv != null && extractedTitle.isNotBlank() && conv.title != extractedTitle) {
-                    val updated = conv.copy(title = extractedTitle)
-                    _currentConversation.value = updated
-                    _conversations.value = _conversations.value.map { if (it.id == updated.id) updated else it }
-                }
-            }
-        }
 
         val list = _messages.value.toMutableList()
         val index = list.indexOfFirst { it.id == msgId }
