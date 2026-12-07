@@ -147,6 +147,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -1316,9 +1317,11 @@ fun ChatScreen(
     val initialSavedPos = remember(convKey) { ConversationScrollCache.get(convKey) }
     val listState = remember(convKey, hasFeedItems) {
         val savedPos = ConversationScrollCache.get(convKey)
-        if (savedPos != null) {
+        // back at the row that was first on screen (by its key); at the end when the list was there or that row is gone
+        val savedIndex = savedPos?.indexIn(feedItems)
+        if (savedPos != null && savedIndex != null) {
             LazyListState(
-                firstVisibleItemIndex = savedPos.index.coerceIn(0, maxOf(0, feedItems.size)),
+                firstVisibleItemIndex = savedIndex,
                 firstVisibleItemScrollOffset = savedPos.offset
             )
         } else {
@@ -1515,7 +1518,7 @@ fun ChatScreen(
     DisposableEffect(convKey) {
         onDispose {
             if (convKey != "empty" && feedItems.isNotEmpty()) {
-                ConversationScrollCache.save(convKey, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, isAtBottom)
+                ConversationScrollCache.save(convKey, listState, isAtBottom)
             }
         }
     }
@@ -1605,13 +1608,23 @@ fun ChatScreen(
         }
     }
     val holdingTail = tailFinishing && lastIsAssistantWithText && !footerShown
+    // a chat shown from its kept newest part (ChatTails) until its agent's messages came: when it was at its end, the
+    // end stays in view while their rows come in (replies that came since it was open show under it)
+    var tailCatchUp by remember(convKey) { mutableStateOf(false) }
+    LaunchedEffect(convKey) {
+        snapshotFlow { ChatTails.handOvers.intValue }.drop(1).collectLatest {
+            tailCatchUp = true
+            delay(2_000) // the new rows are built by then (off the main thread)
+            tailCatchUp = false
+        }
+    }
 
     // Applied in the same layout pass as the new content (not a frame later), so the end of the chat (the working
     // row) never drops below the screen while the reply grows: the output grows above it
     FollowTail(
         listState = listState,
         rows = feedItems,
-        working = isRunningOrStreaming || tailFinishing,
+        working = isRunningOrStreaming || tailFinishing || tailCatchUp,
         shouldAutoScroll = { shouldAutoScroll },
         isUserDragging = { isUserDragging }
     )
@@ -1701,7 +1714,7 @@ fun ChatScreen(
             val currentId = currentConv?.id
             if (!currentId.isNullOrBlank() && !currentId.equals(targetId, ignoreCase = true)) {
                 if (linkRows.isNotEmpty()) {
-                    ConversationScrollCache.save(currentId, linkListState.firstVisibleItemIndex, linkListState.firstVisibleItemScrollOffset, linkAtBottomState.value)
+                    ConversationScrollCache.save(currentId, linkListState, linkAtBottomState.value)
                 }
                 ai.antigem.ui.components.ChatViewStash.save(currentId, linkOpenGroups.keys.toSet())
                 conversationBackStack.add(currentId)
@@ -1717,7 +1730,7 @@ fun ChatScreen(
                 jarvisConversations.any { it.id.equals(prevId, ignoreCase = true) } || prevId in jarvisManagers.keys) {
                 val currentId = currentConv?.id
                 if (!currentId.isNullOrBlank() && feedItems.isNotEmpty()) {
-                    ConversationScrollCache.save(currentId, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, isAtBottom)
+                    ConversationScrollCache.save(currentId, listState, isAtBottom)
                 }
                 viewModel.selectConversation(prevId)
                 break
@@ -1802,7 +1815,7 @@ fun ChatScreen(
                     val currentId = currentConv?.id
                     if (!currentId.isNullOrBlank() && !currentId.equals(target.id, ignoreCase = true)) {
                         if (linkRows.isNotEmpty()) {
-                            ConversationScrollCache.save(currentId, linkListState.firstVisibleItemIndex, linkListState.firstVisibleItemScrollOffset, linkAtBottomState.value)
+                            ConversationScrollCache.save(currentId, linkListState, linkAtBottomState.value)
                         }
                         ai.antigem.ui.components.ChatViewStash.save(currentId, linkOpenGroups.keys.toSet())
                         conversationBackStack.add(currentId)
@@ -1827,7 +1840,7 @@ fun ChatScreen(
                         currentConv?.id?.takeIf { it.isNotBlank() }?.let { currentId ->
                             // going back lands where the card was tapped, not at the end of the chat
                             if (linkRows.isNotEmpty()) {
-                                ConversationScrollCache.save(currentId, linkListState.firstVisibleItemIndex, linkListState.firstVisibleItemScrollOffset, linkAtBottomState.value)
+                                ConversationScrollCache.save(currentId, linkListState, linkAtBottomState.value)
                             }
                             ai.antigem.ui.components.ChatViewStash.save(currentId, linkOpenGroups.keys.toSet())
                             conversationBackStack.add(currentId)
@@ -1887,7 +1900,7 @@ fun ChatScreen(
                 onNewJarvisChat = { agent ->
                     val currentId = currentConv?.id
                     if (!currentId.isNullOrBlank() && feedItems.isNotEmpty()) {
-                        ConversationScrollCache.save(currentId, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, isAtBottom)
+                        ConversationScrollCache.save(currentId, listState, isAtBottom)
                     }
                     conversationBackStack.clear()
                     val problem = ai.antigem.data.jarvis.JarvisController.startTextChat(agent)
@@ -1912,7 +1925,7 @@ fun ChatScreen(
                     Log.d("CHAT_OPEN_DEBUG", "🎯 [ChatScreen] User selected conversation: id=$id")
                     val currentId = currentConv?.id
                     if (!currentId.isNullOrBlank() && feedItems.isNotEmpty()) {
-                        ConversationScrollCache.save(currentId, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, isAtBottom)
+                        ConversationScrollCache.save(currentId, listState, isAtBottom)
                     }
                     conversationBackStack.clear()
                     viewModel.selectConversation(id)
@@ -1921,7 +1934,7 @@ fun ChatScreen(
                 onNewChat = {
                     val currentId = currentConv?.id
                     if (!currentId.isNullOrBlank() && feedItems.isNotEmpty()) {
-                        ConversationScrollCache.save(currentId, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, isAtBottom)
+                        ConversationScrollCache.save(currentId, listState, isAtBottom)
                     }
                     conversationBackStack.clear()
                     viewModel.startNewChat()
@@ -2418,7 +2431,7 @@ fun ChatScreen(
                                                     // same as the sidebar's New chat
                                                     val currentId = currentConv?.id
                                                     if (!currentId.isNullOrBlank() && feedItems.isNotEmpty()) {
-                                                        ConversationScrollCache.save(currentId, listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, isAtBottom)
+                                                        ConversationScrollCache.save(currentId, listState, isAtBottom)
                                                     }
                                                     conversationBackStack.clear()
                                                     viewModel.startNewChat()
@@ -2716,7 +2729,8 @@ fun ChatScreen(
                             }
                         }
                     } else if (isExistingChat) {
-                        ai.antigem.ui.components.ConversationLoadingSkeleton()
+                        // an empty area first: rows that come within 150 ms (most opens) never flash the skeleton
+                        ai.antigem.ui.components.ConversationLoadingSkeleton(appearAfterMs = 150)
                     } else if (messages.isEmpty() && voiceCallItems.isEmpty()) {
                         BoxWithConstraints(
                             modifier = Modifier.fillMaxSize()

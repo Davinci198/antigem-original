@@ -58,6 +58,15 @@ internal object FeedWindow {
         saved[convKey] = topId ?: Whole
     }
 
+    /**
+     * Chat [convKey]'s rows start at message [topId] (its kept tail, read from disk, starts there): also for its window
+     * on screen when that has not chosen where to start yet (it was made before the tail was read).
+     */
+    fun startAt(convKey: String, topId: String) {
+        remember(convKey, topId)
+        current?.takeIf { it.convKey == convKey }?.startAt(topId)
+    }
+
     /** Forgets chat [convKey]'s window (its saved scroll position was cleared). */
     fun forget(convKey: String) {
         saved.remove(convKey)
@@ -79,7 +88,7 @@ internal object FeedWindow {
 
 /** One chat's row window (see [FeedWindow]); made per chat by the screen. */
 @Stable
-internal class FeedWindowState(private val convKey: String, private var chosen: Boolean, topId: String?) {
+internal class FeedWindowState(val convKey: String, private var chosen: Boolean, topId: String?) {
     /** Rows start at this message; null = the whole chat. */
     var topId: String? = topId
         private set
@@ -103,6 +112,14 @@ internal class FeedWindowState(private val convKey: String, private var chosen: 
             FeedWindow.remember(convKey, topId)
         }
         return topId
+    }
+
+    /** Starts at message [id] when no start was chosen yet (see [FeedWindow.startAt]). */
+    fun startAt(id: String) {
+        if (chosen) return
+        chosen = true
+        topId = id
+        version++
     }
 
     /** True while older messages of the chat have no rows yet. */

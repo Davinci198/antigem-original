@@ -615,15 +615,35 @@ class FeedSnapshot(
 data class ConversationScrollPosition(
     val index: Int,
     val offset: Int,
-    val isNearBottom: Boolean
-)
+    val isNearBottom: Boolean,
+    /** The key of the row that was first on screen ([ChatFeedItem.key]); null when it was not known. */
+    val key: String? = null
+) {
+    /**
+     * Where the list of [rows] opens: the row that was first on screen, found by its key (rows above it may have come or
+     * gone meanwhile), else by index when no key was saved. Null = at the end: the list was at its end, or that row is
+     * not among the rows any more.
+     */
+    fun indexIn(rows: List<ChatFeedItem>): Int? {
+        if (isNearBottom) return null
+        val k = key ?: return index.coerceIn(0, maxOf(0, rows.size))
+        return rows.indexOfFirst { it.key == k }.takeIf { it >= 0 }
+    }
+}
 
 object ConversationScrollCache {
     private val scrollPositions = ConcurrentHashMap<String, ConversationScrollPosition>()
 
-    fun save(convId: String, index: Int, offset: Int, isNearBottom: Boolean) {
+    fun save(convId: String, index: Int, offset: Int, isNearBottom: Boolean, key: String? = null) {
         if (convId.isBlank() || convId == "empty") return
-        scrollPositions[convId] = ConversationScrollPosition(index, offset, isNearBottom)
+        scrollPositions[convId] = ConversationScrollPosition(index, offset, isNearBottom, key)
+    }
+
+    /** Saves where [state] is in chat [convId], with the key of its first visible row (see [ConversationScrollPosition.indexIn]). */
+    fun save(convId: String, state: androidx.compose.foundation.lazy.LazyListState, isNearBottom: Boolean) {
+        val index = state.firstVisibleItemIndex
+        val key = state.layoutInfo.visibleItemsInfo.firstOrNull { it.index == index }?.key as? String
+        save(convId, index, state.firstVisibleItemScrollOffset, isNearBottom, key)
     }
 
     fun get(convId: String?): ConversationScrollPosition? {

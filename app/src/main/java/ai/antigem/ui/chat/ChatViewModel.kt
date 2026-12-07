@@ -99,6 +99,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         .stateIn(viewModelScope, SharingStarted.Eagerly, AgentKind.AGY)
 
     init {
+        // chats opened before show their kept newest part at once while their agent loads them (see messages)
+        ChatTails.init(application)
         // an opened card whose output came cut (a preview, an Antigravity step without its detail): the open chat's
         // agent reads it whole
         ai.antigem.domain.model.ToolDetailRequests.handler = { tc -> backendOf(store.currentConversation.value?.agent).requestToolDetail(tc) }
@@ -652,6 +654,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         ai.antigem.data.memory.MemorySync.onChatDeleted(id)
         // its home-screen shortcut is greyed out, and it leaves the app icon's menu
         ai.antigem.data.homescreen.HomeShortcuts.onChatDeleted(getApplication(), id)
+        // its kept newest part (shown while a chat opened before loads) goes too, in memory and on disk
+        ChatTails.forget(id)
     }
     fun forkConversation(id: String) {
         flushMemoryWait()
@@ -1190,17 +1194,27 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Antigravity's chat state (shared store); Claude Code keeps its own, see [messages]. */
     private val _messages = store.messages
-    /** Messages of the chat on screen, from the agent that owns it. */
-    val messages: StateFlow<List<ChatMessage>> = byAgent(_messages, claudeBackend.messages, openCodeBackend.messages, codexBackend.messages, localBackend.messages, dshBackend.messages)
+    private val agentMessages = byAgent(_messages, claudeBackend.messages, openCodeBackend.messages, codexBackend.messages, localBackend.messages, dshBackend.messages)
+    /**
+     * Messages of the chat on screen, from the agent that owns it; while the agent loads a chat opened before, its kept
+     * newest part (see [ChatTails]).
+     */
+    val messages: StateFlow<List<ChatMessage>> =
+        combine(store.currentConversation, agentMessages, isLoadingConversation, ChatTails.version) { conv, msgs, loading, _ ->
+            ChatTails.pick(conv?.id, conv?.agent, msgs, loading)
+        }.stateIn(viewModelScope, SharingStarted.Eagerly, agentMessages.value)
 
     // ==================== PROJECT CHECKPOINTS ====================
 
-    /** The open chat [id] has older messages its agent did not load (a long chat opens on its newest part). */
-    fun hasOlderMessages(id: String): Boolean = id.isNotBlank() && backendOf(openAgentOf(id)).hasOlderHistory(id)
+    /**
+     * The open chat [id] has older messages its agent did not load (a long chat opens on its newest part), or shows
+     * only its kept newest part while its agent loads it: readers of the whole chat then read it themselves.
+     */
+    fun hasOlderMessages(id: String): Boolean = id.isNotBlank() && (ChatTails.isShowing(id) || backendOf(openAgentOf(id)).hasOlderHistory(id))
 
-    /** Asks the open chat's agent for its older messages (see [hasOlderMessages]). */
+    /** Asks the open chat's agent for its older messages (see [hasOlderMessages]; not while it is still loading the chat). */
     fun loadOlderMessages(id: String) {
-        if (id.isNotBlank()) backendOf(openAgentOf(id)).loadOlder()
+        if (id.isNotBlank() && !ChatTails.isShowing(id)) backendOf(openAgentOf(id)).loadOlder()
     }
 
     /** The open chat [id] goes back to its newest part when its agent holds much more (see AgentChatBackend.trimToNewest). */

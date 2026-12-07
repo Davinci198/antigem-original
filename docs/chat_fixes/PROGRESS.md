@@ -6,11 +6,11 @@ first when picking the work up.
 | Phase | State |
 |---|---|
 | 0 · Measure + probes | in progress: 0.1, 0.3, baseline open times + memory done; P3, P4, P5, P7 answered; left: soak, heap dump, P1, P2, P6 |
-| 1 · Shared screen code | done in code 2026-12-07 (1.1, 1.2, 1.3, 1.4, 1.7 partly; 1.5, 1.6 not needed so far); not phone-tested |
+| 1 · Shared screen code | done in code 2026-12-07 (1.1–1.6, 1.7 partly); not phone-tested; 1.9 `dexdump` count still to take |
 | 2 · Per-update costs | main items done in code 2026-12-07; not phone-tested |
-| 3 · Windowed backends | done in code 2026-12-07 for all 5 agents (open on newest part, load older, trim); not phone-tested |
+| 3 · Windowed backends | done in code 2026-12-07 for all 5 agents (open on newest part, load older, trim; 3.7 kept tails with Phase 5); not phone-tested |
 | 4 · Previews + details | done in code 2026-12-07 for all 5 agents (compiled); not phone-tested |
-| 5 · Cold-start cache (optional) | not decided |
+| 5 · Cold-start cache (optional) | done in code 2026-12-07 (user: do it), together with 3.7; compiled; not phone-tested |
 
 ## Decisions (see 00-README.md § Decisions)
 
@@ -236,9 +236,37 @@ the Codex refresh after a reply asks 3 turns. Clients got `rpcSized` / `getSized
   previews there change nothing. The Antigravity "terminated command" feedback (`proceedAfterTermination`) now sends
   a cancelled command's preview, not its whole output, when that output is longer than 6 K chars.
 
+**1.5, 1.6, 3.7 + Phase 5 (2026-12-07, user: "do all first, test at the end"; compiled, not phone-tested):**
+- **1.5:** the gate itself was already cheap (`allParsed` / the skeleton only look at the row window since 1.3), so
+  only the delay is new: `ConversationLoadingSkeleton(appearAfterMs = 150)` draws an empty area for 150 ms first, so
+  rows that come within that never flash the skeleton. In the skeleton composable (no new local in ChatScreen's lambda).
+- **1.6:** `ConversationScrollPosition` also saves the key of the first visible row; every save site goes through
+  `ConversationScrollCache.save(id, listState, atBottom)` (reads the key from `layoutInfo`). Restore
+  (`ConversationScrollPosition.indexIn(rows)`): at its end before → the end; else the row with that key, same offset;
+  key not among the rows → the end. The window's start was already remembered per chat (`FeedWindow.saved`).
+- **3.7 + Phase 5 as one shared helper, not per backend** (changed from the plan): `ui/chat/ChatTails.kt`.
+  `ChatViewModel.messages` = `ChatTails.pick(conv, agent messages, loading)`: when a chat is left, its newest part
+  (from a prompt ~30 messages before the end, no reply still streaming) is kept in memory (last 6 chats) and written
+  to `files/chat_tails/<agent>/<chat>.json` (last 8, ≤ 2 MB in all, ≤ 512 K chars of whole turns per file, the
+  newest turn alone up to 1 M; no `rawPayload`, no base64 pictures; temp file + rename; one IO thread). Opening it
+  again shows that tail at once (memory; after an app start read from disk, shown only while the agent still loads
+  the chat) until the agent's first list for the chat comes; then each unchanged message is shown as the kept object
+  (identity map built once by `==`), so its rows are not parsed again. A load that ends without messages (empty chat,
+  error) drops the tail. On-device chats are left out. While a tail shows, `hasOlderMessages` is true (Jarvis /
+  memory sync read the whole chat themselves; the screen does not ask the agent for older ones yet). A cut tail moves
+  the chat's row window to its first message (`FeedWindow.remember` on leave, `FeedWindow.startAt` after a disk read,
+  which also updates the window on screen if it has not chosen yet). When the agent's messages take over and the list
+  was at its end, the end stays pinned for 2 s (`tailCatchUp` → `FollowTail`), so replies that came meanwhile show.
+  `onTrimMemory`: UI hidden → the open chat's tail is written; background / low → memory tails dropped (disk stays).
+  Chat delete → `ChatTails.forget` (memory + file). Not cleared on logout / account switch (a tail only shows for a
+  chat id that is opened, i.e. in the list).
+
 **Then:** build + install the debug app (the debug build compiles the bridge from this repo) and test each agent:
 open time, scroll to the top and back, streaming, opening a big tool card (full text after a moment), Copy output,
-export, Jarvis read chat. Unit test `NumberedLinesTest` written, not run.
+export, Jarvis read chat; re-open a chat (rows at once from the kept tail, no jump when the agent's page arrives, the
+same row on screen as when left), force-stop + start + open a recent chat (tail from disk before the bridge answers),
+a chat that got replies while away (end follows), delete a chat (its file in `files/chat_tails/` goes). Also take the
+1.9 `dexdump` count of ChatScreen's content lambda. Unit test `NumberedLinesTest` written, not run.
 
 ### Fixes, 2026-12-07 (user: fix everything first, test at the end; no before/after comparison wanted)
 
@@ -295,8 +323,8 @@ The screen calls `loadOlder` when its row window already covers every loaded mes
   when nothing older is left out; otherwise they read the whole chat as for a chat not on screen. Export already reads
   whole (`loadMessages`, `full=1`).
 
-**Not done**: Phase 5 (disk cache), 1.5 (skeleton delay), 1.6 (scroll memory by key), the soak / heap dump, P6.
-(Phase 4 was done later the same day: see "Where to continue" above.)
+**Not done**: the soak / heap dump, P6. (Phase 4, 1.5, 1.6, 3.7 and Phase 5 were done later the same day: see "Where
+to continue" above.)
 
 - 0.1 (2026-12-07): the helper is `ChatPerf` (`app/…/ui/chat/ChatPerf.kt`). Stages logged once per open: `tap`,
   `request`, `net` (every call while the chat opens: size, fetch ms, decode ms; Claude counts real bytes of the streamed
