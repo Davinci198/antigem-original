@@ -136,7 +136,6 @@ internal class FeedWindowState(val convKey: String, private var chosen: Boolean,
     /** Moves the start [FeedWindow.MORE_MESSAGES] messages up (the list came near its top). */
     fun loadEarlier(messages: List<ChatMessage>, listState: LazyListState) {
         val top = topId ?: return
-        if (ChatPerf.tracing()) android.util.Log.d("CHAT_PERF", "window loadEarlier from ${messages.indexOfFirst { it.id == top }} of ${messages.size}")
         val index = messages.indexOfFirst { it.id == top }
         if (index < 0) return
         val start = if (index == 0) 0 else FeedWindow.startIndex(messages, index, FeedWindow.MORE_MESSAGES)
@@ -159,7 +158,6 @@ internal class FeedWindowState(val convKey: String, private var chosen: Boolean,
         val under = visible.filter { it.key != ChatFeedItem.OlderLoader.key && (it.key as? String)?.startsWith("divider_") != true }
             .take(FeedWindow.ANCHOR_ROWS)
         if (under.isNotEmpty()) anchor = Anchor(under.map { it.key to it.offset }, under.first().index)
-        if (ChatPerf.tracing()) android.util.Log.d("CHAT_PERF", "keepInPlace: first=${visible.firstOrNull()?.index} anchor=${anchor?.rows?.firstOrNull()}")
     }
 
     /**
@@ -192,10 +190,7 @@ internal class FeedWindowState(val convKey: String, private var chosen: Boolean,
         val firstIndex = rows.indexOfFirst { it.key == firstKey }
         if (firstIndex == a.firstIndex) {
             // the older rows were not built yet (they come with a later list)
-            if (rows.firstOrNull() === ChatFeedItem.OlderLoader) {
-                if (ChatPerf.tracing()) android.util.Log.d("CHAT_PERF", "anchor waits: key=$firstKey rows=${rows.size}")
-                return null
-            }
+            if (rows.firstOrNull() === ChatFeedItem.OlderLoader) return null
             // nothing came above them (nothing older was left): nothing to put back
             anchor = null
             return null
@@ -209,7 +204,6 @@ internal class FeedWindowState(val convKey: String, private var chosen: Boolean,
             }
         }
         // none of them is there any more: given up, so it can never move the list later (when such a key comes back)
-        if (ChatPerf.tracing()) android.util.Log.d("CHAT_PERF", "anchor dropped: none of ${a.rows.size} rows is there (rows=${rows.size})")
         anchor = null
         return null
     }

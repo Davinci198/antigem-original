@@ -240,11 +240,6 @@ internal object ChatTails {
                 if (k !== m && k == m) map[m] = k
             }
             subst = map.takeIf { it.isNotEmpty() }
-            if (ChatPerf.on) {
-                val changed = msgs.filter { m -> byId[m.id]?.let { it !== m && it != m } == true }
-                android.util.Log.d("CHAT_PERF", "tail handover: agent ${msgs.size} msgs, kept ${kept.size}, same content ${map.size}, " +
-                    "same id but changed ${changed.size}" + changed.take(3).joinToString("") { m -> " | ${m.id.takeLast(8)}: ${diffOf(byId.getValue(m.id), m)}" })
-            }
         }
         val s = subst ?: return msgs
         var any = false
@@ -256,38 +251,6 @@ internal object ChatTails {
     private fun charsOf(msgs: List<ChatMessage>): Long = msgs.sumOf { m ->
         m.content.length.toLong() + (m.thoughtText?.length ?: 0) + (m.rawContent?.length ?: 0) + (m.rawPayload?.length ?: 0) +
             m.toolCalls.sumOf { it.output.length.toLong() + it.command.length }
-    }
-
-    /** Debug log: which fields of a kept message [a] and the agent's [b] differ (tool calls: which of their fields). */
-    private fun diffOf(a: ChatMessage, b: ChatMessage): String {
-        val out = ArrayList<String>()
-        if (a.content != b.content) out += "content(${a.content.length}/${b.content.length})"
-        if (a.thoughtText != b.thoughtText) out += "thought"
-        if (a.thoughtDurationMs != b.thoughtDurationMs) out += "thoughtMs"
-        if (a.isStreaming != b.isStreaming) out += "streaming"
-        if (a.tokenUsage != b.tokenUsage) out += "tokens"
-        if (a.rawPayload != b.rawPayload) out += "rawPayload"
-        if (a.rawContent != b.rawContent) out += "rawContent"
-        if (a.createdAt != b.createdAt) out += "createdAt(${b.createdAt - a.createdAt}ms)"
-        if (a.modelId != b.modelId) out += "model"
-        if (a.attachments != b.attachments) out += "attachments"
-        if (a.stepIndex != b.stepIndex) out += "stepIndex"
-        if (a.toolCalls != b.toolCalls) {
-            if (a.toolCalls.size != b.toolCalls.size) out += "tools(${a.toolCalls.size}/${b.toolCalls.size})"
-            else a.toolCalls.zip(b.toolCalls).firstOrNull { (x, y) -> x != y }?.let { (x, y) ->
-                val f = ArrayList<String>()
-                if (x.id != y.id) f += "id"
-                if (x.output != y.output) f += "output(${x.output.length}/${y.output.length})"
-                if (x.status != y.status) f += "status"
-                if (x.command != y.command) f += "command"
-                if (x.durationMs != y.durationMs) f += "duration"
-                if (x.detailPending != y.detailPending) f += "detailPending"
-                if (x.images != y.images) f += "images"
-                if (x.exitCode != y.exitCode) f += "exit"
-                out += "tool[" + f.joinToString(",").ifEmpty { "other" } + "]"
-            }
-        }
-        return out.joinToString(",").ifEmpty { "other" }
     }
 
     /** The app went to the background: the open chat's tail is written (Android may end the process meanwhile). */

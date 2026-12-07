@@ -356,8 +356,10 @@ the Codex refresh after a reply asks 3 turns. Clients got `rpcSized` / `getSized
      `assistantMessage`. After: "same content 20, changed 0".
   Not tested: approval cards (Claude in Auto mode asked for none), the error case (would need stopping the phone's
   local server), Jarvis read chat (Jarvis off on this phone).
-- Debug traces kept (debug builds only): `list +Nms …` (6 s after an open, 15 s after a jump press), `near top`,
-  `keepInPlace`, `anchor waits` / `anchor scroll`, `window loadEarlier`, `agent loadOlder`, `jump button`.
+- The debug traces used for these hunts (`CHAT_TRACE`, `list +Nms …`, `near top`, `keepInPlace`, `anchor …`,
+  `tail handover`, `ChatPerf.traceFor` / `tracing`) were removed again before the commit (2026-12-07); the Phase 0
+  `CHAT_PERF` open timing stays. To trace again: log the list's `layoutInfo` per change after an open, which branch the
+  chat area draws, and `ChatTails.pick` inputs/outputs (what found every bug above).
 - Seen in the same logs, not fixed yet: (a) Claude messages never compare equal at the handover (`stepIndex` is
   page-relative; some `createdAt` are the load time), so Claude re-parses them after the handover (off the main thread,
   nothing visible); (b) a big disk tail can make the first frame later than without it: a Claude tail of 31 messages

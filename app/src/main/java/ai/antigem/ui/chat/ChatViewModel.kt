@@ -703,8 +703,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * hidden list of their paths at the end (the agent opens them in place). Sends once copies still running are done.
      */
     fun sendMessage(content: String) {
-        // debug: the chat screen's trace (CHAT_TRACE) for the reply that follows
-        if (ChatPerf.on) ChatPerf.traceFor(60_000)
         val pending = uploadJobs.values.toList()
         if (pending.isEmpty() && !_isUploadingAttachment.value) {
             sendNow(content)
@@ -908,17 +906,13 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     val isTranscribingAudio = agyBackend.isTranscribingAudio
-    fun retryMessage(messageId: String) {
-        // debug: the chat screen's trace (CHAT_TRACE) for the reply that follows
-        if (ChatPerf.on) ChatPerf.traceFor(60_000)
-        when {
-            isClaudeActive -> claudeBackend.regenerate(messageId)
-            isOpenCodeActive -> openCodeBackend.regenerate(messageId)
-            isCodexActive -> codexBackend.regenerate(messageId)
-            isLocalActive -> localBackend.regenerate(messageId)
-            isDshActive -> dshBackend.regenerate(messageId)
-            else -> agyBackend.retryMessage(messageId)
-        }
+    fun retryMessage(messageId: String) = when {
+        isClaudeActive -> claudeBackend.regenerate(messageId)
+        isOpenCodeActive -> openCodeBackend.regenerate(messageId)
+        isCodexActive -> codexBackend.regenerate(messageId)
+        isLocalActive -> localBackend.regenerate(messageId)
+        isDshActive -> dshBackend.regenerate(messageId)
+        else -> agyBackend.retryMessage(messageId)
     }
     fun prepareEditMessage(messageId: String): String? {
         if (isLocalActive) return null
@@ -1217,7 +1211,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
         combine(store.currentConversation, agentMessages, agentLoading, ChatTails.version) { conv, msgs, loading, _ ->
             val out = ChatTails.pick(conv?.id, conv?.agent, msgs, loading)
             val shownLoading = loading || ChatTails.awaitingAgent(conv?.id)
-            if (ChatPerf.tracing()) Log.d("CHAT_TRACE", "pick chat=${conv?.id?.takeLast(6)}/${conv?.agent} agent sent ${msgs.size} of ${msgs.lastOrNull()?.conversationId?.takeLast(6)} loading=$loading -> ${out.size}${if (out !== msgs) " (kept copy)" else ""} shownLoading=$shownLoading")
             ScreenFeed(out, shownLoading)
         }.stateIn(viewModelScope, SharingStarted.Eagerly, ScreenFeed(agentMessages.value, agentLoading.value))
 
@@ -1246,7 +1239,6 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     /** Asks the open chat's agent for its older messages (see [hasOlderMessages]; not while it is still loading the chat). */
     fun loadOlderMessages(id: String) {
-        if (ChatPerf.tracing()) Log.d("CHAT_PERF", "agent loadOlder: $id showingTail=${ChatTails.isShowing(id)} older=${hasOlderToLoad(id)}")
         if (id.isNotBlank() && !ChatTails.isShowing(id)) backendOf(openAgentOf(id)).loadOlder()
     }
 

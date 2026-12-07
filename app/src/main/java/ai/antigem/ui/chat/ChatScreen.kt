@@ -177,10 +177,7 @@ private fun FollowTail(
 ) {
     // a jump to a prompt (prompt list / arrows) pauses following until the list is back at its end
     if (rows.isNotEmpty() && working && shouldAutoScroll() && !isUserDragging() && !PromptJumpHold.holds(listState)) {
-        SideEffect {
-            if (ChatPerf.on && ChatPerf.openedRecently()) Log.d("CHAT_PERF", "follow end: scroll to ${rows.size}")
-            listState.requestScrollToItem(rows.size)
-        }
+        SideEffect { listState.requestScrollToItem(rows.size) }
     }
 }
 
@@ -203,7 +200,6 @@ private fun pacedMessages(
     var sentAt = 0L
     var timer: kotlinx.coroutines.Job? = null
     suspend fun pass(list: ChatViewModel.ScreenFeed) {
-        if (ChatPerf.tracing()) Log.d("CHAT_TRACE", "screen gets ${list.messages.size} msgs of ${list.messages.lastOrNull()?.conversationId?.takeLast(6)} loading=${list.loading}")
         sent = list
         sentAt = android.os.SystemClock.uptimeMillis()
         send(list)
@@ -232,7 +228,6 @@ private fun pacedMessages(
             timer = null
             pass(feed)
         } else if (timer == null) {
-            if (ChatPerf.tracing()) Log.d("CHAT_TRACE", "screen update held back ${wait}ms (${list.size} msgs)")
             timer = launch {
                 delay(wait)
                 timer = null
@@ -1316,11 +1311,6 @@ fun ChatScreen(
     // (never an empty set: rows made while the list was briefly empty would be "kept" as a blank chat)
     if (freshFeed != null && freshFeed.messages.isNotEmpty()) lastFeed[0] = freshFeed
     val feedSnapshot = freshFeed ?: lastFeed[0]?.takeIf { messages.isNotEmpty() }
-    if (ChatPerf.on && freshFeed == null && feedSnapshot != null) SideEffect { Log.d("CHAT_PERF", "[$convKey] rows kept while newer ones build (was a blank flash)") }
-    if (ChatPerf.on && ChatPerf.tracing()) {
-        val src = when { builtForThisChat != null -> "built"; instantFeed != null -> "instant"; feedSnapshot != null -> "kept"; else -> "none" }
-        Log.d("CHAT_TRACE", "compose chat=${convKey.takeLast(6)} msgs=${messages.size} of ${messages.lastOrNull()?.conversationId?.takeLast(6)} rows=$src/${feedSnapshot?.rows?.size} loading=$isLoadingConversation drawer=${drawerState.currentValue}->${drawerState.targetValue}")
-    }
     /** The messages the rows on screen were made from (the live [messages] may be a frame ahead). */
     val rowMessages = feedSnapshot?.messages ?: emptyList()
     val feedNotReady = feedSnapshot == null && messages.isNotEmpty()
@@ -1340,28 +1330,7 @@ fun ChatScreen(
 
     // rows came above while the loader row was on screen (a fling to the top): the row under it goes back where it was,
     // in the same layout pass as the new rows
-    feedWindow.anchorFor(feedItems)?.let { (index, offset) -> SideEffect {
-        if (ChatPerf.on) Log.d("CHAT_PERF", "[$convKey] anchor scroll to $index/$offset")
-        listState.requestScrollToItem(index, offset)
-    } }
-    // debug timing (CHAT_PERF): what moves the list in the first seconds after a chat opens: a scroll (first row or its
-    // offset change), rows changing (the same first row, the end moves) or the visible area (viewport) changing size
-    if (ChatPerf.on) LaunchedEffect(listState) {
-        val t0 = android.os.SystemClock.uptimeMillis()
-        ChatPerf.traceFor(6_000)
-        snapshotFlow {
-            val li = listState.layoutInfo
-            val firstItem = li.visibleItemsInfo.firstOrNull()
-            val lastItem = li.visibleItemsInfo.lastOrNull()
-            "first=${listState.firstVisibleItemIndex}/${listState.firstVisibleItemScrollOffset} key=${firstItem?.key} " +
-                "firstTop=${firstItem?.offset} total=${li.totalItemsCount} viewport=${li.viewportStartOffset}..${li.viewportEndOffset} " +
-                "last=${lastItem?.index} lastEnd=${lastItem?.let { it.offset + it.size }} scrolling=${listState.isScrollInProgress} " +
-                "end=[${li.visibleItemsInfo.joinToString(" ") { "${it.index}:${it.key.toString().take(14)}…${it.key.toString().takeLast(4)}:${it.size}" }}]"
-        }.collect { s ->
-            val ms = android.os.SystemClock.uptimeMillis() - t0
-            if (ChatPerf.tracing()) Log.d("CHAT_PERF", "[$convKey] list +${ms}ms $s")
-        }
-    }
+    feedWindow.anchorFor(feedItems)?.let { (index, offset) -> SideEffect { listState.requestScrollToItem(index, offset) } }
     // older rows are built before the user reaches them: when the list is within PREFETCH_ROWS of its top
     val windowMessages by rememberUpdatedState(messages)
     LaunchedEffect(listState, feedWindow) {
@@ -1386,8 +1355,6 @@ fun ChatScreen(
             }
             askedAtTotal = total
             askedAt = now
-            if (ChatPerf.on) ChatPerf.traceFor(6_000)
-            if (ChatPerf.tracing()) Log.d("CHAT_PERF", "near top: first=$first total=$total window above=${feedWindow.hasAbove} agent older=${viewModel.hasOlderToLoad(chatId)}")
             if (feedWindow.hasAbove) feedWindow.loadEarlier(windowMessages, listState)
             else if (viewModel.hasOlderToLoad(chatId)) {
                 // every loaded message has rows: the agent loads the next older part
@@ -2595,7 +2562,6 @@ fun ChatScreen(
                     Log.d("CHAT_OPEN_DEBUG", "🖥️ [ChatScreen Render] convId=${currentConv?.id}, title='${currentConv?.title}', isLoading=$isLoadingConversation, isExisting=$isExistingChat, msgCount=${messages.size}, error=$conversationError, isServerStopped=$isServerStopped")
 
                     if (isAgyChat && isServerStopped && messages.isEmpty()) {
-                        if (ChatPerf.tracing()) Log.d("CHAT_TRACE", "area: server stopped")
                         BoxWithConstraints(
                             modifier = Modifier.fillMaxSize()
                         ) {
@@ -2631,7 +2597,6 @@ fun ChatScreen(
                             }
                         }
                     } else if (isAgyChat && isServerInitializing && messages.isEmpty()) {
-                        if (ChatPerf.tracing()) Log.d("CHAT_TRACE", "area: server starting")
                         if (isFreshNewChat && enabledAgents.size > 1) {
                             // a new chat keeps its agent picker while Antigravity starts (Claude can be picked and used
                             // meanwhile); before, the whole view was replaced and the picker vanished until the hub was up
@@ -2664,7 +2629,6 @@ fun ChatScreen(
                             ai.antigem.ui.components.EngineWarmingUpView()
                         }
                     } else if (!conversationError.isNullOrBlank() && messages.isEmpty() && (isExistingConversation || currentConv != null) && !agyMissingHere) {
-                        if (ChatPerf.tracing()) Log.d("CHAT_TRACE", "area: error")
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
@@ -2718,11 +2682,9 @@ fun ChatScreen(
                             }
                         }
                     } else if (isExistingChat) {
-                        if (ChatPerf.tracing()) Log.d("CHAT_TRACE", "area: loading view (msgs=${messages.size} rows=${feedItems.size})")
                         // an empty area first: rows that come within 150 ms (most opens) never flash the skeleton
                         ai.antigem.ui.components.ConversationLoadingSkeleton(appearAfterMs = 150)
                     } else if (messages.isEmpty() && voiceCallItems.isEmpty()) {
-                        if (ChatPerf.tracing()) Log.d("CHAT_TRACE", "area: empty new-chat view")
                         BoxWithConstraints(
                             modifier = Modifier.fillMaxSize()
                         ) {
@@ -2874,7 +2836,6 @@ fun ChatScreen(
                             }
                         }
                     } else {
-                        if (ChatPerf.tracing()) Log.d("CHAT_TRACE", "area: list (rows=${feedItems.size})")
                         val currentDensity = androidx.compose.ui.platform.LocalDensity.current
                         // messages keep Android's font size × the chat slider: the app text size is taken back out
                         val appFontScale = ai.antigem.theme.LocalAppFontScale.current
@@ -2927,12 +2888,7 @@ fun ChatScreen(
                                 ) {
                                 LazyColumn(
                                     state = listState,
-                                    modifier = Modifier.fillMaxSize().then(chatBounce.modifier).then(
-                                        if (ChatPerf.on) Modifier.drawWithContent {
-                                            drawContent()
-                                            if (ChatPerf.tracing()) Log.d("CHAT_TRACE", "draw list: on screen ${listState.layoutInfo.visibleItemsInfo.size} rows, first ${listState.firstVisibleItemIndex}, total ${listState.layoutInfo.totalItemsCount}")
-                                        } else Modifier
-                                    ),
+                                    modifier = Modifier.fillMaxSize().then(chatBounce.modifier),
                                     contentPadding = PaddingValues(top = 8.dp, bottom = 12.dp),
                                     userScrollEnabled = chatBounce.userScrollEnabled,
                                     overscrollEffect = chatBounce.overscrollEffect
@@ -3151,7 +3107,6 @@ fun ChatScreen(
                             .align(Alignment.BottomCenter)
                             .padding(bottom = 12.dp),
                         onJump = {
-                            if (ChatPerf.on) { ChatPerf.traceFor(15_000); Log.d("CHAT_PERF", "jump button: to the end") }
                             scope.launch { listState.scrollToItem(feedItems.size) }
                         }
                     )

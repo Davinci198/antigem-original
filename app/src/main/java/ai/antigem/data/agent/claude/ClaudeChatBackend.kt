@@ -1370,7 +1370,6 @@ class ClaudeChatBackend(
             _thinkingEnabled.value = chatDefaults.thinking
         }
         store.currentConversation.value = conv
-        if (ai.antigem.ui.chat.ChatPerf.tracing()) Log.d("CHAT_TRACE", "claude messages = 0 (showConversation)")
         _messages.value = emptyList()
         _conversationError.value = null
         _isLoadingConversation.value = loading
@@ -1461,7 +1460,6 @@ class ClaudeChatBackend(
         replayDeadline?.cancel()
         replayDeadline = null
         emitNow()
-        if (ai.antigem.ui.chat.ChatPerf.tracing()) Log.d("CHAT_TRACE", "claude loading = false (finishReplay)")
         _isLoadingConversation.value = false
     }
 
@@ -1768,7 +1766,6 @@ class ClaudeChatBackend(
         replayDeadline = null
         // the chat left keeps nothing in memory (its transcript held every tool output): opening it again loads it
         transcript.reset("")
-        if (ai.antigem.ui.chat.ChatPerf.tracing()) Log.d("CHAT_TRACE", "claude messages = 0 (detach)")
         _messages.value = emptyList()
     }
 
@@ -1787,7 +1784,6 @@ class ClaudeChatBackend(
         val id = attachedId ?: return
         if (store.currentConversation.value?.id != id) return
         val msgs = ai.antigem.ui.chat.ChatPerf.emit { transcript.toChatMessages() }
-        if (ai.antigem.ui.chat.ChatPerf.tracing()) Log.d("CHAT_TRACE", "claude messages = ${msgs.size} (emit)")
         _messages.value = msgs
         val active = transcript.isTurnActive
         _isTurnActive.value = active
