@@ -227,7 +227,7 @@ class DshChatBackend(
     private class Queued(val id: String, val text: String, val attachments: List<ChatAttachment>)
 
     /** Whether the chat [id] has older turns than the ones loaded. */
-    fun hasOlderHistory(id: String): Boolean = id in olderNotLoaded
+    override fun hasOlderHistory(id: String): Boolean = id in olderNotLoaded
 
     private val _hasOlder = MutableStateFlow(false)
     /** The chat on screen has older turns than the ones loaded ([loadOlderHistory] reads them). */
@@ -691,7 +691,7 @@ class DshChatBackend(
 
     /** Reads the newest turns of the chat on screen (on [worker]). */
     private suspend fun load(id: String) {
-        val page = client.transcript(id, tail = TAIL_TURNS).getOrElse { e ->
+        val page = client.transcript(id, tail = TAIL_TURNS, maxBytes = PAGE_BYTES).getOrElse { e ->
             // a chat that was never written in (opened from a link right after it was made) has no log yet
             if (attachedId == id && e.message?.contains("does not exist") != true) _conversationError.value = L.agent.dshChatBackend.couldNotLoadThisChatMessage(e.message)
             return
@@ -710,6 +710,27 @@ class DshChatBackend(
         emitNow()
     }
 
+    override fun loadOlder() = loadOlderHistory()
+
+    override fun trimToNewest() {
+        val id = attachedId ?: return
+        if (_loadingOlder.value || transcript.isTurnActive || _messages.value.size <= TRIM_MESSAGES) return
+        _loadingOlder.value = true
+        backendScope.launch(worker) {
+            try {
+                val page = client.transcript(id, tail = TAIL_TURNS, maxBytes = PAGE_BYTES).getOrNull() ?: return@launch
+                if (attachedId != id || transcript.isTurnActive) return@launch
+                // a fresh transcript with the newest page only (made on this thread: no update sees it half made)
+                transcript = DshTranscript(id).also { it.loadHistory(page, active = id in running) }
+                if (page.has_more) olderNotLoaded.add(id) else olderNotLoaded.remove(id)
+                _hasOlder.value = page.has_more
+                emitNow()
+            } finally {
+                _loadingOlder.value = false
+            }
+        }
+    }
+
     /** Older turns of the chat on screen (one page before the oldest loaded); false when there are none. */
     fun loadOlderHistory(onDone: (Boolean) -> Unit = {}) {
         if (_loadingOlder.value) return
@@ -721,7 +742,7 @@ class DshChatBackend(
                     withContext(Dispatchers.Main) { onDone(false) }
                     return@launch
                 }
-                val page = client.transcript(id, tail = TAIL_TURNS, beforeSeq = transcript.firstSeq).getOrNull()
+                val page = client.transcript(id, tail = TAIL_TURNS, beforeSeq = transcript.firstSeq, maxBytes = PAGE_BYTES).getOrNull()
                 if (page == null || attachedId != id) {
                     withContext(Dispatchers.Main) { onDone(false) }
                     return@launch
@@ -1509,6 +1530,10 @@ class DshChatBackend(
         private const val START_LINE_LINGER_MS = 10_000L
         /** Turns read when a chat opens (older ones: [loadOlderHistory]). */
         private const val TAIL_TURNS = 40
+        /** ...or fewer, when those turns are bigger than this (tool output): a page stays quick to load and convert. */
+        private const val PAGE_BYTES = 400_000
+        /** Messages of the open chat above which [trimToNewest] goes back to its newest turns. */
+        private const val TRIM_MESSAGES = 80
 
         /** dsh's own commands (the SDK's only ones): sent as the message's only text. */
         // (no /permission: dsh mounts its permission presets only with a confining sandbox, which Android has not)

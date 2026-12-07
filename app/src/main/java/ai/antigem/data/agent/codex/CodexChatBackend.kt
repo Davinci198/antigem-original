@@ -227,7 +227,41 @@ class CodexChatBackend(
     private val olderNotLoaded: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     /** Whether the chat [id] has older turns than the ones loaded (read by the prompt list when it opens). */
-    fun hasOlderHistory(id: String): Boolean = id in olderNotLoaded
+    override fun hasOlderHistory(id: String): Boolean = id in olderNotLoaded
+
+    /** How many of a chat's newest turns are loaded (absent: [OPEN_TURNS]); [loadOlder] raises it. */
+    private val turnsWanted = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    @Volatile private var loadingOlder = false
+
+    override fun trimToNewest() {
+        val id = wantedId ?: return
+        if (loadingOlder || transcript.isTurnActive || _messages.value.size <= TRIM_MESSAGES) return
+        loadingOlder = true
+        backendScope.launch(worker) {
+            try {
+                if (attachedId != id || transcript.isTurnActive) return@launch
+                turnsWanted.remove(id)
+                reload(id)
+            } finally {
+                loadingOlder = false
+            }
+        }
+    }
+
+    override fun loadOlder() {
+        val id = wantedId ?: return
+        if (id !in olderNotLoaded || loadingOlder) return
+        loadingOlder = true
+        backendScope.launch(worker) {
+            try {
+                if (attachedId != id) return@launch
+                turnsWanted[id] = (turnsWanted[id] ?: OPEN_TURNS) + OLDER_TURNS
+                reload(id)
+            } finally {
+                loadingOlder = false
+            }
+        }
+    }
     /**
      * The chat the screen asked for last, set at once on the caller's thread. The worker catches up later: a slower load
      * of a chat opened before must not show its result (or end the loading state) for the chat opened after it.
@@ -750,6 +784,8 @@ class CodexChatBackend(
         if (conv.modelId.isNotBlank()) { _selectedModelId.value = conv.modelId; syncEfforts() }
         _planMode.value = false
         wantedId = id
+        // opened again: its newest turns only, as on a first open
+        turnsWanted.remove(id)
         _conversationError.value = null
         _isLoadingConversation.value = true
         _pendingApprovals.value = emptyList()
@@ -794,9 +830,11 @@ class CodexChatBackend(
         var cursor: String? = null
         var pages = 0
         var merge = false
+        // a long chat opens on its newest turns; the screen asks for older ones (loadOlder) as it is scrolled up
+        val wanted = turnsWanted[id] ?: OPEN_TURNS
         do {
             val page = client.rpc("thread/turns/list", buildJsonObject {
-                put("threadId", id); put("limit", 30); put("itemsView", "full"); put("sortDirection", "desc")
+                put("threadId", id); put("limit", (wanted - turns.size).coerceIn(1, TURN_PAGE)); put("itemsView", "full"); put("sortDirection", "desc")
                 cursor?.let { put("cursor", it) }
             }).getOrElse { e ->
                 if (attachedId == id) _conversationError.value = L.agent.codexChatBackend.couldNotLoadThisChatMessage(e.message)
@@ -810,7 +848,8 @@ class CodexChatBackend(
                 merge = true
                 break
             }
-        } while (cursor != null && ++pages < 4)
+            pages++
+        } while (cursor != null && turns.size < wanted)
         if (attachedId != id) return
         val active = read.o("status").str("type") == "active"
         // a turn started while this was loading: the snapshot is older than what is on screen, its end reloads again
@@ -824,7 +863,7 @@ class CodexChatBackend(
             // the loop stopped at its page limit with pages left: older turns were not read
             if (cursor != null) olderNotLoaded.add(id) else olderNotLoaded.remove(id)
         }
-        ai.antigem.ui.chat.ChatPerf.mark("history applied", "turns=${turns.size} pages=${pages + 1} merge=$merge", id)
+        ai.antigem.ui.chat.ChatPerf.mark("history applied", "turns=${turns.size} pages=$pages merge=$merge", id)
         meta?.let { transcript.applyMeta(it) }
         if (restoreChoices) {
             // the picker shows what the chat last ran on: its newest turn's model and effort (the thread's own setting
@@ -1901,6 +1940,13 @@ class CodexChatBackend(
     private fun workspacePath(conv: Conversation): String? = conv.workspaceUri.removePrefix("file://").takeIf { it.startsWith("/") }
 
     companion object {
+        /** Turns a chat opens with, and how many more each [loadOlder] adds (a turn with many tool calls is big). */
+        private const val OPEN_TURNS = 10
+        private const val OLDER_TURNS = 10
+        /** Most turns asked in one `thread/turns/list` call. */
+        private const val TURN_PAGE = 30
+        /** Messages of the open chat above which [trimToNewest] goes back to its newest turns. */
+        private const val TRIM_MESSAGES = 80
         private const val TAG = "CodexBackend"
         /** Live copies kept of chats replying while not on screen. */
         private const val MAX_SHADOWS = 12

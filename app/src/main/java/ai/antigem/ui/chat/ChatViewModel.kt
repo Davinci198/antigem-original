@@ -1189,6 +1189,22 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
 
     // ==================== PROJECT CHECKPOINTS ====================
 
+    /** The open chat [id] has older messages its agent did not load (a long chat opens on its newest part). */
+    fun hasOlderMessages(id: String): Boolean = id.isNotBlank() && backendOf(openAgentOf(id)).hasOlderHistory(id)
+
+    /** Asks the open chat's agent for its older messages (see [hasOlderMessages]). */
+    fun loadOlderMessages(id: String) {
+        if (id.isNotBlank()) backendOf(openAgentOf(id)).loadOlder()
+    }
+
+    /** The open chat [id] goes back to its newest part when its agent holds much more (see AgentChatBackend.trimToNewest). */
+    fun trimOpenChat(id: String) {
+        if (id.isNotBlank() && store.currentConversation.value?.id == id) backendOf(openAgentOf(id)).trimToNewest()
+    }
+
+    /** The agent of chat [id], looked up in the open chat first (read by the chat screen on every update). */
+    private fun openAgentOf(id: String): AgentKind = store.currentConversation.value?.takeIf { it.id == id }?.agent ?: agentOf(id)
+
     private fun backendOf(agent: AgentKind?): ai.antigem.data.agent.AgentChatBackend = when (agent) {
         AgentKind.CLAUDE -> claudeBackend
         AgentKind.OPENCODE -> openCodeBackend

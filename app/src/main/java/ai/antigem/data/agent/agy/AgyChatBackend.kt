@@ -1224,6 +1224,7 @@ class AgyChatBackend(
     }
 
     override fun startNewChat() {
+        attachGen++
         persistentStreamJob?.cancel()
         persistentStreamJob = null
         activeStreamConversationId = null
@@ -1269,6 +1270,9 @@ class AgyChatBackend(
     }
 
     override fun selectConversation(id: String) {
+        attachGen++
+        // opened again: its newest steps only, as on a first open (a chat already streaming keeps what it has)
+        if (id != activeStreamConversationId) stepsWanted.remove(id)
         Log.d("CHAT_OPEN_DEBUG", "👉 [ChatViewModel.selectConversation] id=$id, activeStreamId=$activeStreamConversationId, isLoading=${_isLoadingConversation.value}, msgCount=${_messages.value.size}")
         if (id == activeStreamConversationId && !_isLoadingConversation.value && _messages.value.isNotEmpty()) {
             Log.d("CHAT_OPEN_DEBUG", "👉 [ChatViewModel.selectConversation] Skipped: already active conversation with messages")
@@ -1413,13 +1417,18 @@ class AgyChatBackend(
 
             Log.d("CHAT_OPEN_DEBUG", "🌊 [ChatViewModel.startPersistentStream] Starting loop for $conversationId on $hubUrl")
             ai.antigem.ui.chat.ChatPerf.mark("request", "hub stream", conversationId)
-            // debug probes P1 / P2 of docs/chat_fixes (off unless files/chat_perf_probe asks): the newest steps only,
-            // no full re-sends
-            val probeTail = ai.antigem.ui.chat.ChatPerf.probe("agy_tail")?.toIntOrNull()
-            val probeSteps = _conversations.value.find { it.id == conversationId }?.stepCount ?: 0
-            val probePage = if (probeTail != null && probeSteps > probeTail) exa.language_server_pb.Slice(start_index = probeSteps - probeTail, end_index_exclusive = probeSteps) else null
+            // a long chat opens on its newest steps: the hub sends only those (the screen asks for older ones with
+            // loadOlder as its list nears the top). The page ends past the chat list's step count, which can be behind
+            // a running chat; a first frame that still does not reach the chat's last step falls back to the whole history.
+            val stepCount = _conversations.value.find { it.id == conversationId }?.stepCount ?: 0
+            val tail = ai.antigem.ui.chat.ChatPerf.probe("agy_tail")?.toIntOrNull() ?: (stepsWanted[conversationId] ?: OPEN_STEPS)
+            var stepsPage = if (stepCount > tail + MIN_OLDER_STEPS) {
+                exa.language_server_pb.Slice(start_index = stepCount - tail, end_index_exclusive = stepCount + PAGE_END_SLACK)
+            } else null
+            loadedFrom[conversationId] = stepsPage?.start_index ?: 0
+            // debug probe P2 of docs/chat_fixes (off unless files/chat_perf_probe asks)
             val probeNoRehydrate = ai.antigem.ui.chat.ChatPerf.probe("agy_norehydrate") == "1"
-            if (probePage != null || probeNoRehydrate) ai.antigem.ui.chat.ChatPerf.note("probe $conversationId: stepCount=$probeSteps page=${probePage?.start_index}..${probePage?.end_index_exclusive} disable_rehydration=$probeNoRehydrate")
+            if (stepsPage != null || probeNoRehydrate) ai.antigem.ui.chat.ChatPerf.note("agy page $conversationId: stepCount=$stepCount page=${stepsPage?.start_index}..${stepsPage?.end_index_exclusive} disable_rehydration=$probeNoRehydrate")
 
             while (activeStreamConversationId == conversationId) {
                 var rehydrateRequested = false
@@ -1428,7 +1437,7 @@ class AgyChatBackend(
                     kotlinx.coroutines.coroutineScope {
                         val collectJob = launch {
                             try {
-                                agyHubClient.streamAgentStateUpdates(conversationId, hubUrl, probePage, probeNoRehydrate).collect { resp ->
+                                agyHubClient.streamAgentStateUpdates(conversationId, hubUrl, stepsPage, probeNoRehydrate).collect { resp ->
                                     if (activeStreamConversationId != conversationId) {
                                         Log.d("CHAT_OPEN_DEBUG", "🌊 [ChatViewModel Stream] Dropping frame for inactive conversation (active=$activeStreamConversationId vs frame=$conversationId)")
                                         return@collect
@@ -1439,6 +1448,18 @@ class AgyChatBackend(
                                     val update = resp.update
                                     val historyChunk = isFirstChunk
                                     isFirstChunk = false
+                                    if (historyChunk && stepsPage != null) {
+                                        val su = update?.main_trajectory_update?.steps_update
+                                        val total = su?.total_length ?: 0
+                                        if (su == null || total == 0 || (su.indices.lastOrNull() ?: -1) < total - 1) {
+                                            // the page did not come as asked: the whole history instead
+                                            Log.w("CHAT_OPEN_DEBUG", "agy page for $conversationId did not reach the last step (total=$total): loading all")
+                                            stepsPage = null
+                                            loadedFrom[conversationId] = 0
+                                            rehydrateRequested = true
+                                            throw kotlinx.coroutines.CancellationException("page fallback")
+                                        }
+                                    }
                                     // debug timing: the frame arrives already decoded (gRPC), so this is fetch + decode
                                     if (ai.antigem.ui.chat.ChatPerf.on) {
                                         val su = update?.main_trajectory_update?.steps_update
@@ -1497,8 +1518,8 @@ class AgyChatBackend(
                                         if (historyChunk) adoptChatModelFromHistory(conversationId, msgs)
                                     }
                                     if (msgs.isNotEmpty() && activeStreamConversationId == conversationId) {
-                                        // off the main thread: parse the newest replies before the list draws them
-                                        backendScope.launch(Dispatchers.Default) { ai.antigem.ui.chat.ChatFeedCache.prewarm(msgs) }
+                                        // (the chat screen prewarms the newest replies itself, in the app's theme: not again
+                                        // here on every frame)
                                         prefetchChatImages(conversationId, msgs, hubUrl)
                                     }
                                 }
@@ -1761,7 +1782,8 @@ class AgyChatBackend(
      */
     private fun prefetchChatImages(conversationId: String, msgs: List<ChatMessage>, hubUrl: String) {
         val sources = ArrayList<String>()
-        for (i in msgs.indices.reversed()) {
+        // the newest messages only (this runs on every frame of the stream): older pictures load when scrolled to
+        for (i in msgs.indices.reversed().take(PREFETCH_SCAN_MESSAGES)) {
             val m = msgs[i]
             for (tc in m.toolCalls) {
                 val out = tc.output
@@ -3142,7 +3164,63 @@ class AgyChatBackend(
         clearOptimisticSend()
         _streamRun.value = null
         _queuedMessages.value = emptyList()
+        // the chat left keeps nothing in memory (the engine held every step, the messages every tool output): opening it
+        // again loads it. Skipped when a chat was opened or started since (it may use the engine already).
+        val gen = ++attachGen
+        backendScope.launch(Dispatchers.Default) {
+            engineLock.withLock {
+                if (attachGen != gen || activeStreamConversationId != null) return@withLock
+                trajectoryEngine.reset(force = true)
+                synchronized(engineLock) { if (attachGen == gen) _messages.value = emptyList() }
+            }
+        }
     }
+
+    /** How many of a chat's newest steps the stream asks for (absent: [OPEN_STEPS]); [loadOlder] raises it. */
+    private val stepsWanted = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    /** The first step loaded of each chat streamed (0: from its start). */
+    private val loadedFrom = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    @Volatile private var loadingOlder = false
+
+    override fun hasOlderHistory(id: String): Boolean = (loadedFrom[id] ?: 0) > 0
+
+    /**
+     * The chat on screen streams again with a bigger page of its newest steps: the engine starts over from that first
+     * frame (it holds every step loaded so far, so the messages already shown stay, with the older ones before them).
+     */
+    override fun loadOlder() {
+        val id = activeStreamConversationId ?: return
+        if (!hasOlderHistory(id)) return
+        restreamPage(id, (stepsWanted[id] ?: OPEN_STEPS) + OLDER_STEPS)
+    }
+
+    override fun trimToNewest() {
+        val id = activeStreamConversationId ?: return
+        if (_messages.value.size <= TRIM_MESSAGES || _isStreaming.value || _streamRun.value?.loopRunning == true) return
+        restreamPage(id, OPEN_STEPS)
+    }
+
+    /** Streams the chat on screen again with its newest [steps] steps, the engine starting over (see [loadOlder]). */
+    private fun restreamPage(id: String, steps: Int) {
+        if (loadingOlder || isPromptInFlight || _optimisticSend.value != null) return
+        loadingOlder = true
+        stepsWanted[id] = steps
+        backendScope.launch(Dispatchers.Main) {
+            try {
+                if (activeStreamConversationId != id) return@launch
+                persistentStreamJob?.let { it.cancel(); it.join() }
+                persistentStreamJob = null
+                if (activeStreamConversationId != id) return@launch
+                engineLock.withLock { trajectoryEngine.reset(id, force = true) }
+                startPersistentStream(id)
+            } finally {
+                loadingOlder = false
+            }
+        }
+    }
+
+    /** Bumped when a chat is opened, started or left: a late clean-up of a left chat checks it did not change. */
+    @Volatile private var attachGen = 0
 
     fun dispose() {
         persistentStreamJob?.cancel()
@@ -3154,5 +3232,15 @@ class AgyChatBackend(
 
 /** How many of the newest images of an Antigravity chat are fetched ahead of time (see prefetchChatImages). */
 private const val PREFETCH_IMAGES = 8
+/** Steps a long chat opens with, how many more each loadOlder adds, and the fewest older steps worth a page of their own. */
+private const val OPEN_STEPS = 120
+private const val OLDER_STEPS = 150
+private const val MIN_OLDER_STEPS = 40
+/** A page asks for steps up to the chat list's step count plus this (the list can be behind a running chat). */
+private const val PAGE_END_SLACK = 100_000
+/** Messages of the open chat above which trimToNewest goes back to its newest steps. */
+private const val TRIM_MESSAGES = 80
+/** How many of the newest messages the picture prefetch looks at. */
+private const val PREFETCH_SCAN_MESSAGES = 60
 /** An image that could not be fetched ahead of time is not tried again sooner than this. */
 private const val PREFETCH_RETRY_MS = 60_000L

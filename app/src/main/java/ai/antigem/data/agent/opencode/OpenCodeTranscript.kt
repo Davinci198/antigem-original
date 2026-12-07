@@ -884,7 +884,8 @@ class OpenCodeTranscript(var sessionId: String = "") {
         }
         if (calls.size > 1) usage = usage.copy(apiCalls = calls)
         // any other question (form) is shown as a choice card at the end of the newest reply only
-        if (trailing) {
+        // (the tool keys of the whole chat only when a question is waiting: this runs on every streaming update)
+        if (trailing && pendingForms.isNotEmpty()) {
             val toolKeys = messages.values.flatMap { m -> m.parts.map { it.key } }.toSet()
             for (f in pendingForms.values) {
                 if (f.toolCallId != null && "tool:${f.toolCallId}" in toolKeys) continue // shown in place of its tool call

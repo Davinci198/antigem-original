@@ -92,7 +92,7 @@ class DshTranscript(var sessionId: String = "") {
     val isEmpty get() = events.isEmpty() && localPrompts.isEmpty()
 
     /** The newest seq held (-1: none). */
-    val lastSeq: Long get() = events.keys.lastOrNull { it % 4 == 0L }?.div(4) ?: -1L
+    val lastSeq: Long get() = events.descendingKeySet().firstOrNull { it % 4 == 0L }?.div(4) ?: -1L
 
     // ------------------------------------------------------------------ input
 
@@ -373,6 +373,11 @@ class DshTranscript(var sessionId: String = "") {
         class Reply(val g: Group) : Seg()
     }
 
+    /** A `job/settled` event's exit code (null: it has none), cached with the results. */
+    private class ExitCode(val value: Int?)
+    /** Pass 1 of [toChatMessages] per event object: its [ToolResult] or [ExitCode]. */
+    private var resultCache = java.util.IdentityHashMap<JsonObject, Any>()
+
     /** A message made last time and what it was made from ([fingerprint]), by message id. */
     private class Made(val fingerprint: Long, val message: ChatMessage)
     private var made = HashMap<String, Made>()
@@ -390,19 +395,28 @@ class DshTranscript(var sessionId: String = "") {
         val jobTimes = HashMap<String, Pair<Long, Long>>()
         val children = HashMap<String, ArrayDeque<String>>()
         val presented = HashMap<String, List<JsonObject>>()
+        // results and exit codes are made once per event object (this runs on every update while a reply streams: it
+        // used to join every tool output of the chat again each time); a replaced event (same seq) is made again
+        val lastResults = resultCache
+        val nextResults = java.util.IdentityHashMap<JsonObject, Any>(lastResults.size + 8)
         for (ev in events.values) {
             val d = ev.o("data")
             when (ev.str("type")) {
                 "tool/result" -> {
                     val m = d.o("message")
                     val id = m.str("toolCallId") ?: d.str("callId") ?: continue
-                    results[id] = ToolResult(textOf(m.a("content")), m.bool("isError") == true,
+                    val r = (lastResults[ev] as? ToolResult) ?: ToolResult(textOf(m.a("content")), m.bool("isError") == true,
                         d.o("error")?.let { it.str("message") ?: it.str("reason") ?: it.str("name") }, d.o("meta"), m.a("content"), ev.long("time"), ev,
                         d.o("error").str("name") ?: d.o("error").str("code"))
+                    nextResults[ev] = r
+                    results[id] = r
                 }
                 "job/settled" -> {
                     val id = d.o("toolCall").str("callId") ?: continue
-                    EXIT_CODE.find(d.str("detail").orEmpty())?.groupValues?.get(1)?.toIntOrNull()?.let { exitCodes[id] = it }
+                    val code = (lastResults[ev] as? ExitCode)
+                        ?: ExitCode(EXIT_CODE.find(d.str("detail").orEmpty())?.groupValues?.get(1)?.toIntOrNull())
+                    nextResults[ev] = code
+                    code.value?.let { exitCodes[id] = it }
                     val s = d.long("startedAt")
                     val e = d.long("finishedAt")
                     if (s != null && e != null) jobTimes[id] = s to e
@@ -418,6 +432,8 @@ class DshTranscript(var sessionId: String = "") {
                 }
             }
         }
+
+        resultCache = nextResults
 
         // pass 2: segments. A reply is named after the event it follows (a user message, a turn's end…): the same id
         // while it is being written live and once its saved events arrive

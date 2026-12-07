@@ -1264,8 +1264,14 @@ fun ChatScreen(
     // streams, or every message when a big chat opens) never holds up drawing. Updates that come while one is being
     // built are merged: only the newest is built. The rows arrive with the messages they were made from (FeedSnapshot),
     // and everything below that compares messages with rows reads that snapshot, so the two never disagree.
-    val feedInput = remember(convKey, messages, selectedModelId, modelNameOf, voiceCallItems) {
-        FeedInput(convKey, messages, selectedModelId, modelNameOf, voiceCallItems)
+    // rows are made only for the newest part of a chat; older ones as the list comes near its top (FeedWindow)
+    val feedWindow = remember(convKey) { FeedWindow.stateFor(convKey) }
+    SideEffect { FeedWindow.current = feedWindow }
+    val rowTopId = feedWindow.topFor(messages)
+    // the agent loaded only the newest part of a long chat (its older messages come as the list nears the top)
+    val olderOnServer = messages.isNotEmpty() && viewModel.hasOlderMessages(convKey)
+    val feedInput = remember(convKey, messages, selectedModelId, modelNameOf, voiceCallItems, rowTopId, olderOnServer) {
+        FeedInput(convKey, messages, selectedModelId, modelNameOf, voiceCallItems, rowTopId, olderOnServer)
     }
     val latestFeedInput by rememberUpdatedState(feedInput)
     var builtFeed by remember { mutableStateOf<FeedSnapshot?>(null) }
@@ -1292,7 +1298,7 @@ fun ChatScreen(
     // no rows for this chat yet (it was just opened): when every message is parsed already (coming back to it) they
     // are built right here, so there is never a frame without them; otherwise the loading view shows until they come
     val instantFeed = remember(feedInput, builtForThisChat == null) {
-        if (builtForThisChat == null && ChatFeedCache.allParsed(messages)) FeedSnapshot.build(feedInput) else null
+        if (builtForThisChat == null && ChatFeedCache.allParsed(messages, rowTopId)) FeedSnapshot.build(feedInput) else null
     }
     val feedSnapshot = builtForThisChat ?: instantFeed
     /** The messages the rows on screen were made from (the live [messages] may be a frame ahead). */
@@ -1318,6 +1324,24 @@ fun ChatScreen(
         } else {
             val initialIdx = if (feedItems.isNotEmpty()) feedItems.size else 0
             LazyListState(firstVisibleItemIndex = initialIdx)
+        }
+    }
+
+    // rows came above while the loader row was on screen (a fling to the top): the row under it goes back where it was,
+    // in the same layout pass as the new rows
+    feedWindow.anchorFor(feedItems)?.let { (index, offset) -> SideEffect { listState.requestScrollToItem(index, offset) } }
+    // older rows are built before the user reaches them: when the list is within PREFETCH_ROWS of its top
+    val windowMessages by rememberUpdatedState(messages)
+    LaunchedEffect(listState, feedWindow) {
+        val chatId = convKey
+        snapshotFlow { listState.firstVisibleItemIndex to listState.layoutInfo.totalItemsCount }.collect { (first, total) ->
+            if (total == 0 || first > FeedWindow.PREFETCH_ROWS) return@collect
+            if (feedWindow.hasAbove) feedWindow.loadEarlier(windowMessages, listState)
+            else if (viewModel.hasOlderMessages(chatId)) {
+                // every loaded message has rows: the agent loads the next older part
+                feedWindow.keepInPlace(listState)
+                viewModel.loadOlderMessages(chatId)
+            }
         }
     }
 
@@ -1542,6 +1566,19 @@ fun ChatScreen(
     val lastMsg = rowMessages.lastOrNull()
     val lastToolCalls = lastMsg?.toolCalls.orEmpty()
     val isRunningOrStreaming = isActivelyRunning || (lastMsg?.isStreaming == true)
+
+    // memory stays bounded: a while after the end of an idle chat is on screen, the rows and the agent's messages go
+    // back to the chat's newest part (what was dropped is far above the screen; it loads again when scrolled to)
+    val trimIdle by rememberUpdatedState(!isRunningOrStreaming)
+    LaunchedEffect(listState, feedWindow) {
+        val chatId = convKey
+        snapshotFlow { isAtBottomState.value && trimIdle }.collectLatest { idleAtEnd ->
+            if (!idleAtEnd) return@collectLatest
+            delay(FeedWindow.TRIM_AFTER_MS)
+            feedWindow.shrink(windowMessages)
+            viewModel.trimOpenChat(chatId)
+        }
+    }
 
     // The end of a turn is one step: the working row stays until the reply's footer (tokens, actions) exists, then
     // the two cross-fade in place while the end of the chat stays pinned (no animated scroll afterwards)
@@ -2924,6 +2961,7 @@ fun ChatScreen(
                                             }
                                         }
                                         is ChatFeedItem.Divider -> ai.antigem.ui.components.WaveDivider(label = feedItem.label)
+                                        is ChatFeedItem.OlderLoader -> FeedOlderLoaderRow()
                                         is ChatFeedItem.VoiceCall -> ai.antigem.ui.voice.VoiceCallMarker(feedItem) {
                                             if (feedItem.live) ai.antigem.data.voice.AgyVoiceCall.setMinimized(false)
                                             else openVoiceTranscript = feedItem.record
@@ -3117,7 +3155,6 @@ fun ChatScreen(
                     )
 
                     // a long DeepSeek Harness chat: its earlier turns, read on a tap at the top (capture-free helper)
-                    ai.antigem.ui.dsh.DshEarlierTurnsChip(listState, Modifier.align(Alignment.TopCenter).padding(top = 8.dp))
 
                     // The user's prompts: the list and the previous / next arrows, opened by the Prompts chip in the
                     // agent's chip row. Only listState and feedItems, already used here (this lambda is at its capture limit)

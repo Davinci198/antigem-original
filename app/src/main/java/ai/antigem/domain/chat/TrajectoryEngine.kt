@@ -401,9 +401,10 @@ class TrajectoryEngine {
     }
 
     /**
-     * Ingests typed protobuf updates directly from Square Wire StreamAgentStateUpdates.
+     * Ingests typed protobuf updates directly from Square Wire StreamAgentStateUpdates. The turns are not built here:
+     * the caller makes the messages right after ([toChatMessages] builds them), so each frame builds them once.
      */
-    fun ingestAgentStateUpdate(update: AgentStateUpdate): List<ChatTurn> {
+    fun ingestAgentStateUpdate(update: AgentStateUpdate) {
         val convId = update.conversation_id.takeIf { it.isNotBlank() }
         val trajId = update.trajectory_id.takeIf { it.isNotBlank() }
         val status = update.status
@@ -562,9 +563,6 @@ class TrajectoryEngine {
             }
         }
 
-        val result = getTurns()
-        _turns.value = result
-        return result
     }
 
     /**

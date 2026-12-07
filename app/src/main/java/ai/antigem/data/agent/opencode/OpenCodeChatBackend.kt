@@ -13,6 +13,7 @@ import ai.antigem.domain.model.Conversation
 import ai.antigem.domain.model.ToolCall
 import ai.antigem.data.agent.claude.isBridgeUnreachable
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.async
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -165,7 +166,41 @@ class OpenCodeChatBackend(
     private val olderNotLoaded: MutableSet<String> = java.util.concurrent.ConcurrentHashMap.newKeySet()
 
     /** Whether the chat [id] has older messages than the ones loaded (read by the prompt list when it opens). */
-    fun hasOlderHistory(id: String): Boolean = id in olderNotLoaded
+    override fun hasOlderHistory(id: String): Boolean = id in olderNotLoaded
+
+    /** How many of a chat's newest messages are loaded (absent: [OPEN_MESSAGES]); [loadOlder] raises it. */
+    private val messagesWanted = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    @Volatile private var loadingOlder = false
+
+    override fun trimToNewest() {
+        val id = store.currentConversation.value?.id ?: return
+        if (loadingOlder || transcript.isTurnActive || _messages.value.size <= TRIM_MESSAGES) return
+        loadingOlder = true
+        backendScope.launch(worker) {
+            try {
+                if (attachedId != id || transcript.isTurnActive) return@launch
+                messagesWanted.remove(id)
+                reload(id)
+            } finally {
+                loadingOlder = false
+            }
+        }
+    }
+
+    override fun loadOlder() {
+        val id = store.currentConversation.value?.id ?: return
+        if (id !in olderNotLoaded || loadingOlder) return
+        loadingOlder = true
+        backendScope.launch(worker) {
+            try {
+                if (attachedId != id) return@launch
+                messagesWanted[id] = (messagesWanted[id] ?: OPEN_MESSAGES) + OLDER_MESSAGES
+                reload(id)
+            } finally {
+                loadingOlder = false
+            }
+        }
+    }
     /** Sessions that exist on the server (a new chat exists only in the app until its first message). */
     private val created = HashSet<String>()
     private val running = HashSet<String>()
@@ -600,6 +635,8 @@ class OpenCodeChatBackend(
         _pendingPermissions.value = emptyList()
         _notice.value = null
         _messages.value = emptyList()
+        // opened again: its newest messages only, as on a first open
+        messagesWanted.remove(id)
         backendScope.launch(worker) {
             attachedId = id
             transcript.reset(id)
@@ -619,8 +656,15 @@ class OpenCodeChatBackend(
      */
     private suspend fun reload(id: String, latestOnly: Boolean = false) {
         val reloadStartedAt = System.nanoTime()
+        // what the messages don't depend on is asked at the same time as them, not one call after another (a chat that
+        // is left meanwhile just drops the answers)
+        val sessionInfoQ = backendScope.async(worker) { client.get("/session/$id").getOrNull().obj().o("data") }
+        val permsQ = backendScope.async(worker) { client.get("/session/$id/permission").getOrNull().obj().a("data").orEmpty().mapNotNull { it.obj() } }
+        val formsQ = backendScope.async(worker) { client.get("/session/$id/form").getOrNull().obj().a("data").orEmpty().mapNotNull { it.obj() } }
         val items = mutableListOf<JsonObject>()
-        var res = client.get("/session/$id/message?limit=200&order=desc")
+        // a long chat opens on its newest messages; the screen asks for older ones (loadOlder) as it is scrolled up
+        val wanted = messagesWanted[id] ?: OPEN_MESSAGES
+        var res = client.get("/session/$id/message?limit=${wanted.coerceAtMost(MESSAGE_PAGE)}&order=desc")
         var pages = 0
         var merge = false
         // stopped at the page limit with pages left: older messages were not read
@@ -634,21 +678,28 @@ class OpenCodeChatBackend(
             items.addAll(page)
             val next = body.o("cursor").str("next")
             if (page.isEmpty() || next.isNullOrBlank()) break
-            if (++pages >= 10) {
-                olderLeft = true
-                break
-            }
+            ++pages
             // the newest page reaches back to what is shown: nothing older changed
             if (latestOnly && pages == 1 && attachedId == id && transcript.reachesKnown(page)) {
                 merge = true
                 break
             }
-            res = client.get("/session/$id/message?limit=200&cursor=${java.net.URLEncoder.encode(next, "UTF-8")}")
+            if (items.size >= wanted) {
+                olderLeft = true
+                break
+            }
+            res = client.get("/session/$id/message?limit=${(wanted - items.size).coerceIn(1, MESSAGE_PAGE)}&cursor=${java.net.URLEncoder.encode(next, "UTF-8")}")
         }
+        // older messages are left: the loaded part starts at a prompt (a reply is never shown half loaded; newest first)
+        if (olderLeft && !merge) {
+            val oldestPrompt = items.indexOfLast { it.str("type") == "user" }
+            if (oldestPrompt > 0) while (items.size > oldestPrompt + 1) items.removeAt(items.lastIndex)
+        }
+        // (read after the messages, as the check below expects)
         val active = client.get("/session/active").getOrNull().obj().o("data")?.containsKey(id) == true
-        val sessionInfo = client.get("/session/$id").getOrNull().obj().o("data")
-        val perms = client.get("/session/$id/permission").getOrNull().obj().a("data").orEmpty().mapNotNull { it.obj() }
-        val forms = client.get("/session/$id/form").getOrNull().obj().a("data").orEmpty().mapNotNull { it.obj() }
+        val sessionInfo = sessionInfoQ.await()
+        val perms = permsQ.await()
+        val forms = formsQ.await()
         if (attachedId != id) return
         // a turn started while this was loading (a message sent right after the last reply): the snapshot is older than
         // what is on screen, and the turn's end loads it again
@@ -657,7 +708,7 @@ class OpenCodeChatBackend(
             transcript.loadHistory(items, active)
             if (olderLeft) olderNotLoaded.add(id) else olderNotLoaded.remove(id)
         }
-        ai.antigem.ui.chat.ChatPerf.mark("history applied", "items=${items.size} pages=${pages + 1} merge=$merge", id)
+        ai.antigem.ui.chat.ChatPerf.mark("history applied", "items=${items.size} pages=$pages merge=$merge", id)
         transcript.pendingPermissions.clear()
         transcript.pendingForms.clear()
         for (p in perms) permissionOf(p)?.let { transcript.addPermission(it) }
@@ -1314,6 +1365,13 @@ class OpenCodeChatBackend(
     }
 
     companion object {
+        /** Messages a chat opens with (OpenCode stores one per model step), and how many more each [loadOlder] adds. */
+        private const val OPEN_MESSAGES = 60
+        private const val OLDER_MESSAGES = 60
+        /** Most messages asked in one call. */
+        private const val MESSAGE_PAGE = 200
+        /** Messages of the open chat (as shown) above which [trimToNewest] goes back to its newest ones. */
+        private const val TRIM_MESSAGES = 80
         private const val TAG = "OpenCodeBackend"
         /** Silence while waiting for the model before the notice shows, and before the turn is stopped. */
         private const val STALL_NOTICE_MS = 20_000L

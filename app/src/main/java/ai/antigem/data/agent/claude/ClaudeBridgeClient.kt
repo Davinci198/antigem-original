@@ -81,7 +81,7 @@ class ClaudeBridgeClient(
      * A chat's transcript. [full]: everything written so far, also while its process is live (for reading a chat
      * without attaching to it); otherwise a live process' part is left to the session's event stream.
      */
-    suspend fun history(sessionId: String, full: Boolean = false): Result<ClaudeHistoryResponse> {
+    suspend fun history(sessionId: String, full: Boolean = false, tailBytes: Long = 0): Result<ClaudeHistoryResponse> {
         // a subagent listed by the VS Code bridge: its transcript lives under the chat that ran it
         subagentParents[sessionId]?.let { parent ->
             val agentId = sessionId.removePrefix("agent-")
@@ -89,7 +89,8 @@ class ClaudeBridgeClient(
                 .map { ClaudeHistoryResponse(success = it.success, entries = it.entries, error = it.error) }
         }
         // media=refs: pictures come as files of the chat, not base64 (a bridge without it sends them as before)
-        return streamed("/sessions/$sessionId/history?media=refs" + if (full) "&full=1" else "")
+        // tailBytes: only the newest whole turns whose lines take about that much (a long chat opens on its newest part)
+        return streamed("/sessions/$sessionId/history?media=refs" + (if (full) "&full=1" else "") + (if (tailBytes > 0) "&tail_bytes=$tailBytes" else ""))
     }
 
     /**

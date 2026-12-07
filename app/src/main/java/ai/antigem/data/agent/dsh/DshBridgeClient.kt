@@ -587,12 +587,16 @@ class DshBridgeClient(private val bridge: AgyBridgeService = AgyBridgeService.in
         r.sessions
     }
 
-    /** The last [tail] turns ([beforeSeq]: older than that), events after [afterSeq], or (both 0/-1) the whole chat. */
-    suspend fun transcript(sessionId: String, tail: Int = 0, beforeSeq: Long = -1, afterSeq: Long = -1): Result<DshTranscriptPage> = runCatching {
+    /**
+     * The last [tail] turns ([beforeSeq]: older than that; [maxBytes] > 0: fewer when they are bigger than that, the
+     * newest always), events after [afterSeq], or (both 0/-1) the whole chat. A bridge without `max_bytes` ignores it.
+     */
+    suspend fun transcript(sessionId: String, tail: Int = 0, beforeSeq: Long = -1, afterSeq: Long = -1, maxBytes: Int = 0): Result<DshTranscriptPage> = runCatching {
         val q = StringBuilder("/transcript?session=").append(enc(sessionId))
         if (afterSeq >= 0) q.append("&after_seq=").append(afterSeq)
         else if (tail > 0) {
             q.append("&tail=").append(tail)
+            if (maxBytes > 0) q.append("&max_bytes=").append(maxBytes)
             if (beforeSeq >= 0) q.append("&before_seq=").append(beforeSeq)
         }
         val perfStart = if (ChatPerf.on) System.nanoTime() else 0L

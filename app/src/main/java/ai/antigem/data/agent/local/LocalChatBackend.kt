@@ -663,10 +663,20 @@ class LocalChatBackend(
     private fun emit() {
         val c = chat
         _messages.value = ai.antigem.ui.chat.ChatPerf.emit {
-            val list = c?.messages?.map { it.toChatMessage(c.id) }.orEmpty()
+            // a saved message that did not change is the same object as last time (this runs every 80 ms while an answer
+            // streams: new copies made the chat compare every message's text again)
+            val last = madeMessages
+            val next = java.util.IdentityHashMap<LocalMessage, ChatMessage>(c?.messages?.size ?: 0)
+            val list = c?.messages?.map { m ->
+                (last[m]?.takeIf { it.conversationId == c.id } ?: m.toChatMessage(c.id)).also { next[m] = it }
+            }.orEmpty()
+            madeMessages = next
             live?.takeIf { c != null && it.conversationId == c.id }?.let { list + it } ?: list
         }
     }
+
+    /** The message made for each saved message by [emit], by object (a changed message is a new object). */
+    @Volatile private var madeMessages = java.util.IdentityHashMap<LocalMessage, ChatMessage>()
 
     private fun LocalMessage.toChatMessage(chatId: String) = ChatMessage(
         id = id,

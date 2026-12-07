@@ -6,9 +6,9 @@ first when picking the work up.
 | Phase | State |
 |---|---|
 | 0 · Measure + probes | in progress: 0.1, 0.3, baseline open times + memory done; P3, P4, P5, P7 answered; left: soak, heap dump, P1, P2, P6 |
-| 1 · Shared screen code | not started |
-| 2 · Per-update costs | not started |
-| 3 · Windowed backends | not started |
+| 1 · Shared screen code | done in code 2026-12-07 (1.1, 1.2, 1.3, 1.4, 1.7 partly; 1.5, 1.6 not needed so far); not phone-tested |
+| 2 · Per-update costs | main items done in code 2026-12-07; not phone-tested |
+| 3 · Windowed backends | done in code 2026-12-07 for all 5 agents (open on newest part, load older, trim); not phone-tested |
 | 4 · Previews + details | not started |
 | 5 · Cold-start cache (optional) | not decided |
 
@@ -120,8 +120,8 @@ What the numbers say:
 
 | # | Result |
 |---|---|
-| P1 Antigravity page bounds | |
-| P2 Antigravity disable_rehydration | |
+| P1 Antigravity page bounds | **Honoured** (2026-12-07, phone, test chat with 310 steps). With `agy_tail=100` the stream asked `Slice(210, 310)`; the first frame held exactly steps 210–309 (`total_length` 310, `page_bounds` 210..310), 371 KB instead of 535 KB for all 310, at +309 ms instead of +454 / +777; first frame on screen at 557 ms (13 messages). The engine took a first frame that does not start at 0 without error and the chat showed the newest replies normally. The frame is still 69 % of the full one for 32 % of the steps: either the newest steps are the biggest or other parts (generator metadata: `initial_generator_metadatas_page_bounds` was not set) still come whole; check in Phase 3. → Plan A for 3.5. |
+| P2 Antigravity disable_rehydration | Baseline only (2026-12-07): during a normal 44 s turn (3 file reads, 2–3 frames/s) no frame re-sent the history from step 0, without the flag. So full re-sends come only from the app's own reconnect / watchdog paths (`rehydrateRequested`), not from the hub during a run. Whether `disable_rehydration` keeps updates after a dropped connection is still open (needs a connection cut mid-turn); Phase 3 can avoid the question by reopening a dropped stream with the same page bounds. |
 | P3 Codex itemsView | Codex 0.168 schema (`codex app-server generate-json-schema`, offline): `itemsView` = `notLoaded` (items empty) / `summary` ("only a display summary for this turn"; **the default** when omitted) / `full`. Also `thread/items/list {threadId, turnId?, cursor?, limit?, sortDirection?, deferOutput?}` → `{data: [{item, turnId, startedAtMs, completedAtMs}], nextCursor, backwardsCursor}`; its cursor can be an item anchor inside a turn, so one item can be fetched on its own (Phase 4 details). `deferOutput` ("choose which saved outputs to fetch separately by item id") has an empty schema object: experimental, not usable yet. On the phone (2026-12-07, Codex 0.174, 20-turn test chat): `summary` keeps only each turn's `userMessage` and final `agentMessage` (40 items, 56 KB, 50 ms) vs `full` (195 items incl. every `commandExecution` with its output, 750 KB, 560 ms). → the newest page can come as `summary` for instant rows, `full` for the turns on screen, and tool outputs on demand. |
 | P4 OpenCode small page + single message | 2026-12-07, OpenCode v2.4.5 on the phone (test chat, ~11 turns in, already one compaction): `GET /session/{id}/message?limit=30&order=desc` → `{data: [30 newest], cursor: {previous, next}}`, 111 KB in 155 ms; the `next` cursor gives the next 30 older ones (148 KB, 102 ms, no overlap). `GET /session/{id}/message/{messageID}` → `{data: <one message>}` (works: Phase 4 details per message). `limit=200` page: 540 KB in 213 ms. **The v2 API returns flat messages** (`{id, time, type: user/assistant/compaction/idle, agent, model, content, finish, cost, tokens}`; no `info` / `parts`): a page boundary can fall inside a turn, so the app rounds each page to the user message before it (fetch until a `user` is reached). A compaction is its own message type (`summary` inside). |
 | P5 dsh log framing | `@deepseek-ai/dsh-session-persistence-jsonl` 0.2.2-rc.5 README + `src/zstd.ts`: one checksummed zstd frame with only the header line, then **one independent frame per durable append batch** (one event per row). Append-only, committed events never rewritten; a torn final frame is truncated and its complete records rewritten before the next append; a format migration writes a new `session.vN+1` file next to the old one. → the bridge can keep a per-log index (frame offset → seq range, turn starts) and decode only from the frame of the wanted turn; rebuild the index when the file shrinks or a newer generation appears. Today `ReadTranscript` (`bridge/pkg/dsh/sessions.go:427`) decodes the whole log and copies every event for every `tail` request. |
@@ -188,6 +188,64 @@ What the numbers say:
 - [ ] disk tails
 
 ## Changes to the plan
+
+### Fixes, 2026-12-07 (user: fix everything first, test at the end; no before/after comparison wanted)
+
+All compiled with `:app:compileDebugKotlin`; bridge: `go build ./...`, `go vet`, `go test ./pkg/claude ./pkg/dsh` pass.
+Nothing tested on the phone yet. Unit tests written but not run (running them was not allowed): `NumberedLinesTest`.
+
+**Quick wins**
+- dsh: bridge `ReadTranscript` takes a byte budget (`max_bytes`, newest turn always comes; test added); the app asks
+  for 400 KB pages (`PAGE_BYTES`) for the open and each older page. (The 20-turn test chat was loaded whole: 2.2 MB.)
+- `NumberedLines.strip` (file reads of Claude, OpenCode, Antigravity): a hand scan instead of a regex match per line,
+  same result (parity test vs the old regex version in `NumberedLinesTest`).
+- OpenCode: session info, permissions and forms are asked at the same time as the messages (they were 4 calls after
+  them); `session/active` stays after the messages (the turn-start check needs that order).
+
+**Phase 1 (screen)**
+- 1.1 parser: the 13 per-line `Regex(...)` builds of `parseMarkdownBlocks` (and 2 more in inline text / tables) are
+  top-level vals (checked: same 13 literals); placed tool ids kept in a set instead of re-scanning the blocks per marker.
+- 1.2 dividers: day key by arithmetic; one cached formatter per language/skeleton/zone (locked: rows build on several threads).
+- 1.3/1.4 row window (`ui/chat/FeedWindow.kt`): rows only from a prompt ~30 messages before the end; 40 more when the
+  list is within 40 rows of the top; `OlderLoader` row on top while anything is above; no day divider for the first
+  prompt while rows above are missing; when the loader row itself was on screen, the row under it is put back
+  (`requestScrollToItem` in the same composition, like `FollowTail`). The window of each chat is remembered with its
+  saved scroll index (cleared together). Prompt list: "older prompts aren't loaded" also while rows above are missing.
+- 1.7 partly: parsed slots of messages above the row window are dropped; after 20 s at the end of an idle chat the
+  window shrinks back to the newest part (rows dropped are far above the screen).
+- The dsh "Show earlier messages" chip is gone: older pages load by themselves as the list nears the top.
+
+**Phase 2 (per update)**
+- dsh `toChatMessages`: tool results and exit codes made once per event object (it re-joined every tool output of
+  the chat every 80 ms); `lastSeq` scans from the newest key.
+- Antigravity: no backend prewarm per frame (always dark theme, bug B4); image prefetch looks at the newest 60
+  messages only; `ingestAgentStateUpdate` no longer builds the turns (they were built twice per frame).
+- OpenCode: the chat-wide tool-key set only when a question form is pending.
+- Claude: `assistant` / `user` lines are shown with the 40 ms batch like stream events (turn end, permissions, status:
+  at once).
+- On-device: unchanged saved messages keep the same `ChatMessage` object on every 80 ms update.
+- Leaving a chat frees it: Claude clears its transcript and messages on detach; Antigravity resets its engine and
+  messages (under the engine lock, skipped when a chat was opened or started since).
+
+**Phase 3 (windowed backends)** — contract in `AgentChatBackend`: `hasOlderHistory(id)`, `loadOlder()`, `trimToNewest()`.
+The screen calls `loadOlder` when its row window already covers every loaded message and the list nears the top
+(the loader row shows while the agent has older), and `trimToNewest` after 20 s at the end of an idle chat.
+- Codex: opens with 10 turns (was up to 120); each `loadOlder` +10 (reload); the refresh after a reply asks 10 turns, not 30.
+- OpenCode: opens with 60 messages, cut back to start at a prompt (was up to 2 000); `loadOlder` +60; merge after a
+  reply as before.
+- dsh: 400 KB pages (above); `loadOlder` = the existing older-page load; trim = a fresh transcript with the newest page.
+- Antigravity: the stream asks `initial_steps_page_bounds` for the newest 120 steps (end = list's step count +
+  100 000, since the list can be behind a running chat); a first frame that does not reach the chat's last step falls
+  back to the whole history; `loadOlder` (+150) and trim restream with the engine reset (no empty frame in between).
+- Claude: bridge `GET /history?tail_bytes=B[&before_off=O]` → newest whole turns up to B bytes (a turn starts at a
+  user line that is not a tool result or meta), `has_more`, `first_off` (Go test added); the app opens with 500 KB;
+  `loadOlder` / trim re-read a bigger / the first page, only while no Claude process is live for the chat.
+- Whole-chat readers: memory sync, Jarvis get/read chat and `JarvisController.readChat` use the on-screen messages only
+  when nothing older is left out; otherwise they read the whole chat as for a chat not on screen. Export already reads
+  whole (`loadMessages`, `full=1`).
+
+**Not done**: Phase 4 (previews of big tool outputs + details on demand), Phase 5 (disk cache), 1.5 (skeleton delay),
+1.6 (scroll memory by key), the soak / heap dump, P6.
 
 - 0.1 (2026-12-07): the helper is `ChatPerf` (`app/…/ui/chat/ChatPerf.kt`). Stages logged once per open: `tap`,
   `request`, `net` (every call while the chat opens: size, fetch ms, decode ms; Claude counts real bytes of the streamed

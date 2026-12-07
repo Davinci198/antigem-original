@@ -198,7 +198,18 @@ func (m *Manager) handleSessionREST(w http.ResponseWriter, r *http.Request, rest
 				return
 			}
 		}
-		m.writeHistory(w, id, plan, st, mediaRefs)
+		// tail_bytes=B[&before_off=O]: a page of the newest whole turns (up to B bytes of lines, at least one turn)
+		// before the line at file offset O; the answer says has_more and first_off (the cursor for the next page)
+		paged := false
+		if tb, err := strconv.ParseInt(r.URL.Query().Get("tail_bytes"), 10, 64); err == nil && tb > 0 {
+			before := int64(-1)
+			if bo, err := strconv.ParseInt(r.URL.Query().Get("before_off"), 10, 64); err == nil && bo >= 0 {
+				before = bo
+			}
+			plan.tail(tb, before)
+			paged = true
+		}
+		m.writeHistory(w, id, plan, st, mediaRefs, paged)
 	case action == "title" && r.Method == http.MethodPost:
 		var body struct {
 			Title string `json:"title"`
@@ -476,7 +487,7 @@ func (m *Manager) handleInfo(w http.ResponseWriter, r *http.Request) {
 // writeHistory streams a /history answer: the same JSON object as before ({entries, state, model_ref, success}), but
 // written one entry at a time, so a long chat is never built in memory as a whole. A read error midway ends the
 // entries and reports success false with the error.
-func (m *Manager) writeHistory(w http.ResponseWriter, id string, plan *historyPlan, st SessionState, mediaRefs bool) {
+func (m *Manager) writeHistory(w http.ResponseWriter, id string, plan *historyPlan, st SessionState, mediaRefs, paged bool) {
 	state, err := json.Marshal(st)
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]interface{}{"success": false, "error": err.Error()})
@@ -515,6 +526,9 @@ func (m *Manager) writeHistory(w http.ResponseWriter, id string, plan *historyPl
 		return
 	}
 	bw.WriteString(`],"success":true`)
+	if paged {
+		fmt.Fprintf(bw, `,"has_more":%t,"first_off":%d`, plan.hasMore, plan.firstOff())
+	}
 	if t := m.FindTranscript(id); t != "" {
 		if fi, err := os.Stat(t); err == nil {
 			fmt.Fprintf(bw, `,"updated_at":%d,"size_bytes":%d`, fi.ModTime().UnixMilli(), fi.Size())

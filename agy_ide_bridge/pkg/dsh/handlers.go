@@ -43,7 +43,8 @@ var upgrader = websocket.Upgrader{
 //	POST /api/dsh/kill-job {"session_id","job_id"}   stop one shell job
 //	POST /api/dsh/model {"session_id","provider","model","reasoning_effort"?}   switch one chat's model
 //	GET  /api/dsh/sessions                   chats on disk, newest first (works while dsh is stopped)
-//	GET  /api/dsh/transcript?session=ID[&tail=N[&before_seq=S]|&after_seq=S]   a chat's events, or a page of them
+//	GET  /api/dsh/transcript?session=ID[&tail=N[&max_bytes=B][&before_seq=S]|&after_seq=S]   a chat's events, or a
+//	                                         page of them (the last N turns, fewer when bigger than B bytes)
 //	GET  /api/dsh/attachment?sha256=HEX      a picture sent in a chat
 //	POST /api/dsh/sessions/{id}/rename {"title"} | /archive {"archived"?} | /delete
 //	/api/dsh/plugins[/…], GET /api/dsh/web[?session=ID]   plugins and browser access (plugins.go)
@@ -488,12 +489,13 @@ func (m *Manager) handleTranscript(w http.ResponseWriter, r *http.Request) {
 	tail, ok1 := num("tail", 0)
 	before, ok2 := num("before_seq", -1)
 	after, ok3 := num("after_seq", -1)
+	maxBytes, ok4 := num("max_bytes", 0)
 	id := q.Get("session")
-	if !ok1 || !ok2 || !ok3 || !sessionIDRe.MatchString(id) {
-		badRequest(w, "expected ?session=ID[&tail=N[&before_seq=S]|&after_seq=S]")
+	if !ok1 || !ok2 || !ok3 || !ok4 || !sessionIDRe.MatchString(id) {
+		badRequest(w, "expected ?session=ID[&tail=N[&max_bytes=B][&before_seq=S]|&after_seq=S]")
 		return
 	}
-	t, err := m.ReadTranscript(r.Context(), id, int(tail), before, after)
+	t, err := m.ReadTranscript(r.Context(), id, int(tail), int(maxBytes), before, after)
 	if err != nil {
 		fail(w, err)
 		return
