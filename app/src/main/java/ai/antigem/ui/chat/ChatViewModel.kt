@@ -703,6 +703,8 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
      * hidden list of their paths at the end (the agent opens them in place). Sends once copies still running are done.
      */
     fun sendMessage(content: String) {
+        // debug: the chat screen's trace (CHAT_TRACE) for the reply that follows
+        if (ChatPerf.on) ChatPerf.traceFor(60_000)
         val pending = uploadJobs.values.toList()
         if (pending.isEmpty() && !_isUploadingAttachment.value) {
             sendNow(content)
@@ -906,13 +908,17 @@ class ChatViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     val isTranscribingAudio = agyBackend.isTranscribingAudio
-    fun retryMessage(messageId: String) = when {
-        isClaudeActive -> claudeBackend.regenerate(messageId)
-        isOpenCodeActive -> openCodeBackend.regenerate(messageId)
-        isCodexActive -> codexBackend.regenerate(messageId)
-        isLocalActive -> localBackend.regenerate(messageId)
-        isDshActive -> dshBackend.regenerate(messageId)
-        else -> agyBackend.retryMessage(messageId)
+    fun retryMessage(messageId: String) {
+        // debug: the chat screen's trace (CHAT_TRACE) for the reply that follows
+        if (ChatPerf.on) ChatPerf.traceFor(60_000)
+        when {
+            isClaudeActive -> claudeBackend.regenerate(messageId)
+            isOpenCodeActive -> openCodeBackend.regenerate(messageId)
+            isCodexActive -> codexBackend.regenerate(messageId)
+            isLocalActive -> localBackend.regenerate(messageId)
+            isDshActive -> dshBackend.regenerate(messageId)
+            else -> agyBackend.retryMessage(messageId)
+        }
     }
     fun prepareEditMessage(messageId: String): String? {
         if (isLocalActive) return null

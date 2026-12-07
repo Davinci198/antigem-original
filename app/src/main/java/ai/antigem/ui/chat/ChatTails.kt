@@ -69,6 +69,8 @@ internal object ChatTails {
     private var openAgent: AgentKind? = null
     /** The open chat's messages as its agent last sent them (kept as its tail when it is left). */
     private var lastSeen: List<ChatMessage>? = null
+    /** What the screen was last given from the agent's messages for the open chat (kept while the agent reloads it). */
+    private var lastOut: List<ChatMessage>? = null
     private class Showing(val chatId: String, val messages: List<ChatMessage>) {
         /** Its agent was seen loading the chat: when that ends without messages, the tail goes. */
         var sawLoading = false
@@ -137,11 +139,19 @@ internal object ChatTails {
                 showing = null
                 handOvers.intValue++
             }
-            return merged(msgs)
+            return merged(msgs).also { lastOut = it }
         }
         val waiting = lastSeen == null && sawLoadingOpen && (loading || now - loadEndedAt < GRACE_MS)
         waitingNow = waiting
-        val s = showing ?: return msgs
+        val s = showing
+        if (s == null) {
+            // the open chat's agent emptied its list to load the chat again (a regenerate, a rewind, a reconnect): what
+            // the chat showed stays until the new messages come (else it flashed empty), or GRACE_MS after the load
+            // ended without any (it was emptied for good)
+            val shown = lastOut
+            if (shown != null && msgs.isEmpty() && (loading || (loadEndedAt != 0L && now - loadEndedAt < GRACE_MS))) return shown
+            return msgs
+        }
         if (loading) {
             s.sawLoading = true
         } else if (s.sawLoading && !waiting) {
@@ -177,6 +187,7 @@ internal object ChatTails {
         openId = id
         openAgent = agent
         lastSeen = null
+        lastOut = null
         sawLoadingOpen = false
         loadEndedAt = 0L
         waitingNow = false
@@ -295,7 +306,10 @@ internal object ChatTails {
     /** Chat [chatId] was deleted: its tail goes, in memory and on disk. */
     fun forget(chatId: String) {
         synchronized(memory) { memory.remove(chatId) }
-        if (openId == chatId) lastSeen = null
+        if (openId == chatId) {
+            lastSeen = null
+            lastOut = null
+        }
         val root = dir ?: return
         io.launch {
             written.remove(chatId)

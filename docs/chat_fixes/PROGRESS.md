@@ -338,6 +338,24 @@ the Codex refresh after a reply asks 3 turns. Clients got `rpcSized` / `getSized
   not held in memory (`MEMORY_MAX_CHARS`; its file keeps what fits). Phone: Antigravity slow scroll (prompt row 27 →
   252, same place), fast fling to the real top (one load, put back, stops at `older=false`), Claude (window + 3 pages,
   each put back, 545 rows) and OpenCode (window + 1 page, stops at the top) all fine.
+- **Phone test session with real prompts (2026-12-07, debug build, `CHAT_TRACE` on 60 s after a send):**
+  1. Claude reply with a tool call (Hello): prompt, `ls -la` card, reply, token card; 17 frames, all on the list.
+  2. Prompt sent right while a chat loads: not reachable over adb (each tap 0.3–0.5 s, loads 0.4 s); path checked by
+     reading only. Two sends to the 319-step Antigravity chat worked (16 → 18 → 20 messages, list only).
+  3. Regenerate (Claude): found a 70 ms empty list (Claude closes and reloads the chat: `messages = 0 (detach)`), old
+     behaviour (a skeleton flash before). Fix: `ChatTails.pick` keeps `lastOut` (what the screen last got for the open
+     chat) while the agent's list is empty during a reload (loading, or `GRACE_MS` after). After: 8 → 6 → 8, list only.
+  4. Long reply (8 file reads, 19 s), leaving mid-reply and coming back: kept copy (9, without the reply still being
+     written), then Claude's 10; the "done before messages" race came again and was covered; list only.
+  5. Big tool card (`npm.js`, 17.4 KB, history preview after the reload): opened → "Showing 200 of 529 lines" (the
+     whole file; a preview would be ~80 lines + marker).
+  6. Delete: a new Claude chat ("Greeting reply") got `chat_tails/claude/73a5b348-….json` when left; deleting it
+     removed the file, the others stayed. Export Markdown of it before: whole chat (hidden context included).
+  7. Antigravity replies had `createdAt` = the moment the object was made (every swap "changed" them: parsed again).
+     Fix: `ChatTurn.Assistant.createdAt` = the reply's first step's `metadata.created_at` (`turnTime`), used by
+     `assistantMessage`. After: "same content 20, changed 0".
+  Not tested: approval cards (Claude in Auto mode asked for none), the error case (would need stopping the phone's
+  local server), Jarvis read chat (Jarvis off on this phone).
 - Debug traces kept (debug builds only): `list +Nms …` (6 s after an open, 15 s after a jump press), `near top`,
   `keepInPlace`, `anchor waits` / `anchor scroll`, `window loadEarlier`, `agent loadOlder`, `jump button`.
 - Seen in the same logs, not fixed yet: (a) Claude messages never compare equal at the handover (`stepIndex` is

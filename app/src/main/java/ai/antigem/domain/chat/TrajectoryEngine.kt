@@ -664,7 +664,7 @@ class TrajectoryEngine(
                     val prevUserStepIdx = if (lastUserStepArrayIndex >= 0) (indices.getOrNull(lastUserStepArrayIndex) ?: lastUserStepArrayIndex) else -1
                     val turnId = "${conversationId}_${prevUserStepIdx + 1}"
                     val tokenUsage = computeTokenUsage(currentTurnSteps)
-                    completedTurns.add(ChatTurn.Assistant(turnId = turnId, blocks = currentTurnBlocks.toList(), tokenUsage = tokenUsage, modelId = turnModel(currentTurnSteps)))
+                    completedTurns.add(ChatTurn.Assistant(turnId = turnId, blocks = currentTurnBlocks.toList(), tokenUsage = tokenUsage, modelId = turnModel(currentTurnSteps), createdAt = turnTime(currentTurnSteps)))
                     currentTurnBlocks = mutableListOf()
                     currentTurnSteps = mutableListOf()
                 }
@@ -695,7 +695,7 @@ class TrajectoryEngine(
             val lastUserStepIdx = if (lastUserStepArrayIndex >= 0) (indices.getOrNull(lastUserStepArrayIndex) ?: lastUserStepArrayIndex) else -1
             val turnId = "${conversationId}_${lastUserStepIdx + 1}"
             val tokenUsage = computeTokenUsage(currentTurnSteps)
-            completedTurns.add(ChatTurn.Assistant(turnId = turnId, blocks = currentTurnBlocks.toList(), isStreaming = false, tokenUsage = tokenUsage, modelId = turnModel(currentTurnSteps)))
+            completedTurns.add(ChatTurn.Assistant(turnId = turnId, blocks = currentTurnBlocks.toList(), isStreaming = false, tokenUsage = tokenUsage, modelId = turnModel(currentTurnSteps), createdAt = turnTime(currentTurnSteps)))
         }
     }
 
@@ -770,6 +770,9 @@ class TrajectoryEngine(
         )
         return true
     }
+
+    /** When a reply's first step was made (steps in order); null when none says. */
+    private fun turnTime(steps: Iterable<Step>): Long? = steps.firstNotNullOfOrNull { parseTimestampToMillis(it.metadata?.created_at) }
 
     /** The model that generated a turn: the last step that names one (the enum name, as in AiModel.id). */
     private fun turnModel(steps: Iterable<Step>): String? =
@@ -879,9 +882,9 @@ class TrajectoryEngine(
                 val existingTurn = completedTurns[existingIndex] as ChatTurn.Assistant
                 val mergedBlocks = (existingTurn.blocks.filterNot { eb -> blocks.any { it.stepIndex == eb.stepIndex } } + blocks)
                     .sortedBy { it.stepIndex }
-                completedTurns[existingIndex] = existingTurn.copy(blocks = mergedBlocks, isStreaming = false, tokenUsage = tokenUsage ?: existingTurn.tokenUsage, modelId = turnModel(activeStepsMap.values) ?: existingTurn.modelId)
+                completedTurns[existingIndex] = existingTurn.copy(blocks = mergedBlocks, isStreaming = false, tokenUsage = tokenUsage ?: existingTurn.tokenUsage, modelId = turnModel(activeStepsMap.values) ?: existingTurn.modelId, createdAt = existingTurn.createdAt ?: turnTime(activeStepsMap.toSortedMap().values))
             } else {
-                completedTurns.add(ChatTurn.Assistant(turnId = turnId, blocks = blocks.toList(), isStreaming = false, tokenUsage = tokenUsage, modelId = turnModel(activeStepsMap.values)))
+                completedTurns.add(ChatTurn.Assistant(turnId = turnId, blocks = blocks.toList(), isStreaming = false, tokenUsage = tokenUsage, modelId = turnModel(activeStepsMap.values), createdAt = turnTime(activeStepsMap.toSortedMap().values)))
             }
         }
 
@@ -1026,7 +1029,8 @@ class TrajectoryEngine(
                 blocks = finalBlocks,
                 isStreaming = isRunning && !isWaitingInteraction,
                 tokenUsage = activeTokenUsage,
-                modelId = turnModel(activeStepsMap.values)
+                modelId = turnModel(activeStepsMap.values),
+                createdAt = turnTime(activeStepsMap.toSortedMap().values)
             )
             if (existingAssistantIdx >= 0) {
                 baseTurns.toMutableList().apply {
@@ -1238,7 +1242,9 @@ class TrajectoryEngine(
                 toolCalls = toolCalls,
                 isStreaming = streaming,
                 tokenUsage = if (!withUsage) null else turn.tokenUsage?.let { u -> usageModel?.let { u.copy(model = it) } ?: u },
-                modelId = turn.modelId
+                modelId = turn.modelId,
+                // its first step's time, the same on every load (not the moment this object was made)
+                createdAt = turn.createdAt ?: System.currentTimeMillis()
             )
         )
         return msg
