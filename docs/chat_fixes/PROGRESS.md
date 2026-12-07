@@ -9,7 +9,7 @@ first when picking the work up.
 | 1 · Shared screen code | done in code 2026-12-07 (1.1, 1.2, 1.3, 1.4, 1.7 partly; 1.5, 1.6 not needed so far); not phone-tested |
 | 2 · Per-update costs | main items done in code 2026-12-07; not phone-tested |
 | 3 · Windowed backends | done in code 2026-12-07 for all 5 agents (open on newest part, load older, trim); not phone-tested |
-| 4 · Previews + details | in progress 2026-12-07: Claude, Codex, OpenCode done in code; dsh written (last compile not run); Antigravity not started |
+| 4 · Previews + details | done in code 2026-12-07 for all 5 agents (compiled); not phone-tested |
 | 5 · Cold-start cache (optional) | not decided |
 
 ## Decisions (see 00-README.md § Decisions)
@@ -215,16 +215,26 @@ the Codex refresh after a reply asks 3 turns. Clients got `rpcSized` / `getSized
 - **OpenCode — done, compiled, Go test passes.** Bridge `messages_preview.go`: the proxy, for `GET /session/{id}/message`
   with `antigem_preview=1` (removed before OpenCode sees it), cuts tool parts. App: detail = OpenCode's
   `GET /session/{id}/message/{messageID}` → `OpenCodeTranscript.applyFullMessage`.
-- **DeepSeek Harness — written, NOT compiled yet** (the compile was stopped). Bridge `transcript_preview.go` (Go test
-  passes): `/transcript?…&preview=1` cuts `tool/result` events (content texts, edit texts; `meta.lines`,
-  `meta.paths`, grep `matches` arrays keep first 150 + last 20); `GET /api/dsh/event?session=&seq=` returns one event
-  whole. App: `DshBridgeClient.event`, `previews` flag on `transcript()`, `DshTranscript.resultSeqOf` / `replaceEvent`,
-  `ToolResult.preview` → `detailPending`, `DshChatBackend.requestToolDetail`. **First step next time:** run
-  `./gradlew :app:compileDebugKotlin` (the last error, a missing `import ai.antigem.data.agent.opencode.o` in
-  `DshBridgeClient.kt`, is fixed but not recompiled).
-- **Antigravity — not started.** Plan 4.5: in `TrajectoryEngine`, outputs above the preview size become previews with
-  `detailPending` (the full step is already fetched by `loadFullStep` when a card opens); cap `fullSteps` /
-  `toolImageCache`.
+- **DeepSeek Harness — done, compiled (2026-12-07), Go test passes.** Bridge `transcript_preview.go`:
+  `/transcript?…&preview=1` cuts `tool/result` events (content texts, edit texts; `meta.lines`, `meta.paths`, grep
+  `matches` arrays keep first 150 + last 20); `GET /api/dsh/event?session=&seq=` returns one event whole. App:
+  `DshBridgeClient.event`, `previews` flag on `transcript()`, `DshTranscript.resultSeqOf` / `replaceEvent`,
+  `ToolResult.preview` → `detailPending`, `DshChatBackend.requestToolDetail`.
+- **Antigravity — done, compiled (2026-12-07).** No bridge part (the hub stream goes to the app directly), so the cut is
+  in the app: `TrajectoryEngine(toolPreviews)`; only `AgyChatBackend` of `ChatViewModel` passes true (export, share,
+  Jarvis, Teams, memory sync build their own `TrajectoryEngine()` and keep whole outputs). A finished step (done /
+  error / cancelled / interrupted) whose card output is longer than 6 K chars shows its first 4 K + last 1 K chars with
+  the line `⋯ 120.3 KB more ⋯` (new text `L.chat.trajectoryEngine.outputCutMore`), `detailPending` = true and its
+  key in `slimStepKeys`, so opening the card reads the step whole through the existing `loadFullStep` /
+  `applyFullStep` (the full copy is never cut again). Never cut: running steps, pictures (`data:` / `file://` output),
+  question cards; a read file with line numbers keeps only its start (numbers stay right). PROD_UI steps without their
+  detail (edits, reads) also get the preview of what they show meanwhile. Full copies kept: the last 16 opened
+  (`FULL_STEPS_KEPT`, oldest dropped first; trim / leaving the chat resets them anyway). `toolImageCache` holds its
+  step weakly (it kept every step with pictures alive, picture bytes and outputs included).
+- Checked: the readers that take the open chat's on-screen messages (Jarvis get / read chat, `JarvisController.readChat`
+  callers, `JarvisDriver`, memory sync) never use a card's output (texts, tool name / command / status only), so
+  previews there change nothing. The Antigravity "terminated command" feedback (`proceedAfterTermination`) now sends
+  a cancelled command's preview, not its whole output, when that output is longer than 6 K chars.
 
 **Then:** build + install the debug app (the debug build compiles the bridge from this repo) and test each agent:
 open time, scroll to the top and back, streaming, opening a big tool card (full text after a moment), Copy output,
@@ -285,8 +295,8 @@ The screen calls `loadOlder` when its row window already covers every loaded mes
   when nothing older is left out; otherwise they read the whole chat as for a chat not on screen. Export already reads
   whole (`loadMessages`, `full=1`).
 
-**Not done**: Phase 4 (previews of big tool outputs + details on demand), Phase 5 (disk cache), 1.5 (skeleton delay),
-1.6 (scroll memory by key), the soak / heap dump, P6.
+**Not done**: Phase 5 (disk cache), 1.5 (skeleton delay), 1.6 (scroll memory by key), the soak / heap dump, P6.
+(Phase 4 was done later the same day: see "Where to continue" above.)
 
 - 0.1 (2026-12-07): the helper is `ChatPerf` (`app/…/ui/chat/ChatPerf.kt`). Stages logged once per open: `tap`,
   `request`, `net` (every call while the chat opens: size, fetch ms, decode ms; Claude counts real bytes of the streamed

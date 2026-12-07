@@ -49,7 +49,9 @@ class AgyChatBackend(
     private val authPrefs: AuthPreferences,
     private val store: ChatSessionStore,
     private val isNetworkConnectedProvider: () -> Boolean,
-    private val onHubOnline: () -> Unit
+    private val onHubOnline: () -> Unit,
+    /** Long outputs of finished tool steps show as previews, read whole when their card is opened (the chat screen's chats only). */
+    toolPreviews: Boolean = false
 ) : AgentChatBackend {
 
     override val kind = AgentKind.AGY
@@ -76,7 +78,7 @@ class AgyChatBackend(
     val systemConnectionState: StateFlow<ai.antigem.data.remote.SystemConnectionState> = agyBridgeService.systemConnectionState
     val hubStatus: StateFlow<ai.antigem.data.remote.AgyHubStatus> = agyBridgeService.hubStatus
     val agyHubClient = ai.antigem.data.remote.AgyHubClient()
-    val trajectoryEngine = ai.antigem.domain.chat.TrajectoryEngine()
+    val trajectoryEngine = ai.antigem.domain.chat.TrajectoryEngine(toolPreviews)
     val speechManager = ai.antigem.data.audio.AgyAudioTranscriptionManager(agyHubClient) {
         AuthPreferences.currentHubUrl
     }
