@@ -11499,7 +11499,9 @@
     "donate.page.reportBug": "Report a bug",
     "donate.page.reportBugText": "Help make it better",
     "donate.page.madeWithHelp": "Made with help from 💛",
-    "donate.page.madeWithHelpText": "Everyone who contributed to AntiGem"
+    "donate.page.madeWithHelpText": "Everyone who contributed to AntiGem",
+    "settings.dialog.terminalUseAppTheme": "Use app theme",
+    "settings.dialog.terminalUseAppThemeHint": "The theme's colors and wallpaper in the terminal. Off: Termux's own black look"
   },
   "notes": {
     "settings.language.aiOff": "Segmented button: the agent picks its reply language",
