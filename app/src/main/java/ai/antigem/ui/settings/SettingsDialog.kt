@@ -5734,6 +5734,8 @@ private fun BackupsSubScreen(
                         fontSize = 12.5.sp,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
                     )
+                    // what it holds and what it doesn't: people expect "backup" to mean the whole app
+                    BackupNote(L.settings.dialog.thisSavesOnlyTheLinuxSide, icon = Icons.Outlined.Info)
                     // the folder it is saved in: any folder of the phone's storage or SD card
                     Row(
                         modifier = Modifier
@@ -5857,9 +5859,9 @@ private fun BackupSectionLabel(text: String) {
     )
 }
 
-/** Small neutral note row (lock icon + text) used for the "keep this file private" hint. */
+/** Small neutral note row (icon + text): the "keep this file private" hint (lock) or what a backup leaves out (info). */
 @Composable
-internal fun BackupNote(text: String) {
+internal fun BackupNote(text: String, icon: ImageVector = Icons.Outlined.Lock) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -5870,7 +5872,7 @@ internal fun BackupNote(text: String) {
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Icon(
-            imageVector = Icons.Outlined.Lock,
+            imageVector = icon,
             contentDescription = null,
             tint = ai.antigem.theme.AppColors.warning,
             modifier = Modifier.size(15.dp).padding(top = 1.dp)

@@ -11455,7 +11455,15 @@
     "settings.gemVault.gameOver": "The vault closes",
     "settings.gemVault.playAgain": "Play again",
     "settings.gemVault.combo": "Combo ×{times}",
-    "chat.trajectoryEngine.outputCutMore": "⋯ {size} more ⋯"
+    "chat.trajectoryEngine.outputCutMore": "⋯ {size} more ⋯",
+    "notes.screen.exportNotes": "Export notes",
+    "notes.screen.importNotes": "Import notes",
+    "notes.screen.notesExported": "Notes exported",
+    "notes.screen.couldntSaveTheFile": "Couldn't save the file",
+    "notes.screen.importedAddedNewUpdatedUpdated": "Imported: {added} new, {updated} updated",
+    "notes.screen.nothingNewEveryNoteInThis": "Nothing new: every note in this file is already here",
+    "notes.screen.couldntReadThisFileAsAntigem": "Couldn't read this file as AntiGem notes",
+    "settings.dialog.thisSavesOnlyTheLinuxSide": "This saves only the Linux side: installed packages and your home folder (projects, agents' chats and settings, Teams). It doesn't save the app's own data: Notes (export them in Notes), Private Space (it has its own backup), app settings and on-device chats."
   },
   "notes": {
     "settings.language.aiOff": "Segmented button: the agent picks its reply language",
