@@ -219,9 +219,11 @@ Issues, ideas and pull requests are welcome. Before you open an issue, read the 
 
 **Docs and guides:** the user guide lives on the [website](https://antigem.github.io/docs/): how to install and set up AntiGem, every screen and setting, the agents, MCP, plugins, mini apps, how-to guides and troubleshooting. Its source is a separate repository, [antigem/antigem_website](https://github.com/antigem/antigem_website). The docs are new and need improvement: if you figured something out, found a page that's wrong or unclear, or want to add a guide or screenshots, please contribute there (every docs page has an **Edit this page on GitHub** link).
 
-## Analytics
+## Privacy
 
-AntiGem uses [TelemetryDeck](https://telemetrydeck.com) only to count how many people use the app. It records app opens, an anonymous install ID, session counts, and general device details (phone model, Android version, app version). It does **not** collect chats, prompts, code, files, terminal output, account emails or API keys. Debug builds are marked as test data.
+Versions before **2.0.8-beta.2** used [TelemetryDeck](https://telemetrydeck.com) to count installs and updates (never chats, prompts, code, files, account emails or API keys). From **2.0.8-beta.2** on it is removed: the app has no analytics or tracking at all and sends nothing about you or how you use it.
+
+Why? Honestly, you showed up too fast. So many of you installed AntiGem that the monthly limit of the analytics plan was used up within a few days, and the bigger plan costs more than the maintainer's monthly momo budget 🥟. So we stopped counting you and decided to just be happy you're here.
 
 ## Disclaimer
 

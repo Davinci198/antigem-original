@@ -246,10 +246,6 @@ keytool -genkeypair -v -keystore app/release.jks -alias mykey -keyalg RSA -keysi
 Then set `storePassword`, `keyAlias` and `keyPassword` in `signingConfigs` to your values. Do not commit your keystore
 or its passwords. Debug builds use Android Studio's debug key and need nothing.
 
-The app sends no analytics when it is not signed with AntiGem's key (`isOfficialRelease()` in
-`AntiGemApplication.kt`), so your build sends nothing to AntiGem's TelemetryDeck. You do not have to change anything
-for that.
-
 ---
 
 ## 6. Running next to the real AntiGem on one phone

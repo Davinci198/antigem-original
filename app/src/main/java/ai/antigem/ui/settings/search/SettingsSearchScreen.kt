@@ -186,6 +186,7 @@ private fun topIcon(section: SettingsSection): Pair<ImageVector, Color> {
         SettingsSection.UPDATES -> Icons.Outlined.SystemUpdateAlt to c.info
         SettingsSection.TROUBLESHOOT -> Icons.Outlined.HealthAndSafety to c.warning
         SettingsSection.ABOUT -> Icons.Outlined.Info to c.accentAlt
+        SettingsSection.DONATE -> Icons.Outlined.FavoriteBorder to c.accentPink
         SettingsSection.DEVELOPER -> Icons.Outlined.DeveloperMode to c.accentIndigo
         else -> Icons.Outlined.Settings to MaterialTheme.colorScheme.primary
     }
