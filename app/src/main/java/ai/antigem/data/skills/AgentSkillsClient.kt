@@ -100,7 +100,7 @@ object AgentSkillsClient {
 
     /** Downloads and agy's installer can take a while on a phone. */
     private val slowClient by lazy {
-        AgyBridgeService.instance.client.newBuilder().readTimeout(6, TimeUnit.MINUTES).callTimeout(7, TimeUnit.MINUTES).build()
+        AgyBridgeService.instance.isolatedClient().readTimeout(6, TimeUnit.MINUTES).callTimeout(7, TimeUnit.MINUTES).build()
     }
 
     fun agentId(agent: AgentKind): String = when (agent) {

@@ -106,11 +106,28 @@ sealed class AgyStreamEvent {
 }
 
 class AgyBridgeService(
+    /**
+     * Calls this service has opened through [client]; `resetState` cancels them. A disconnect used to leave HTTP
+     * calls hanging until their read timeout (up to 15 minutes) while holding a socket.
+     */
+    private val activeCalls: MutableSet<Call> = java.util.concurrent.CopyOnWriteArraySet(),
     val client: OkHttpClient = OkHttpClient.Builder().proxySelector(ai.antigem.data.remote.core.LocalDirectProxySelector)
         .connectTimeout(if (AuthPreferences.isRemoteEndpoint()) 12 else 5, TimeUnit.SECONDS)
         .readTimeout(if (AuthPreferences.isRemoteEndpoint()) 60 else 30, TimeUnit.SECONDS)
         .writeTimeout(if (AuthPreferences.isRemoteEndpoint()) 60 else 30, TimeUnit.SECONDS)
         .retryOnConnectionFailure(true)
+        // One pool for the whole process, with headroom: this client and every [isolatedClient] derivative share it,
+        // and the loopback bridge is a single "host" as far as OkHttp's per-host limit is concerned.
+        .dispatcher(Dispatcher().apply { maxRequests = 64; maxRequestsPerHost = 32 })
+        .addInterceptor { chain ->
+            val call = chain.call()
+            activeCalls.add(call)
+            try {
+                chain.proceed(chain.request())
+            } finally {
+                activeCalls.remove(call)
+            }
+        }
         .addInterceptor { chain ->
             val b = chain.request().newBuilder()
                 .header(AuthPreferences.currentFramedHeader, "true")
@@ -124,6 +141,18 @@ class AgyBridgeService(
         }
         .build()
 ) {
+    /**
+     * A clone of [client] with its own dispatcher.
+     *
+     * `newBuilder()` keeps the same `Dispatcher` instance, and OkHttp allows five concurrent calls per host by
+     * default. Every agent here talks to `127.0.0.1`, so one agent whose requests hang - the antigravity agent after
+     * a disconnect, with read timeouts up to fifteen minutes - fills that pool and every other agent waits behind it,
+     * which looks like "the other agents don't work at all". A dispatcher per client keeps one lane's stuck requests
+     * from starving another's.
+     */
+    fun isolatedClient(): OkHttpClient.Builder = client.newBuilder()
+        .dispatcher(Dispatcher().apply { maxRequests = 64; maxRequestsPerHost = 32 })
+
     companion object {
         const val TAG = "AgyBridgeService"
         val instance by lazy { AgyBridgeService() }
@@ -279,6 +308,9 @@ class AgyBridgeService(
             activeWebSocket?.cancel()
         } catch (_: Exception) {}
         activeWebSocket = null
+        // The sockets too: a lane that was cut off keeps its requests queued until their read timeout otherwise.
+        activeCalls.toList().forEach { runCatching { it.cancel() } }
+        activeCalls.clear()
     }
 
     fun notifyLocalStopped() {
@@ -723,7 +755,7 @@ class AgyBridgeService(
                 .post(payload.toRequestBody(jsonMediaType))
                 .build()
             // a clone can take minutes: no read timeout, the server ends the stream
-            client.newBuilder().readTimeout(0, TimeUnit.MILLISECONDS).build().newCall(request).execute().use { response ->
+            isolatedClient().readTimeout(0, TimeUnit.MILLISECONDS).build().newCall(request).execute().use { response ->
                 if (!response.isSuccessful) {
                     val err = runCatching { JSONObject(response.body?.string().orEmpty()).optString("error") }.getOrNull()
                     onLine("❌ Error: ${err?.takeIf { it.isNotBlank() } ?: "the server answered HTTP ${response.code} (is the bridge up to date?)"}")

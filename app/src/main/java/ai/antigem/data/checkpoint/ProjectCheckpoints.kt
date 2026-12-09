@@ -181,10 +181,10 @@ object ProjectCheckpoints {
     private val baseUrl get() = AuthPreferences.currentBridgeHttpUrl.trimEnd('/') + "/api/checkpoints"
     private val client: OkHttpClient get() = AgyBridgeService.instance.client
     private val slowClient: OkHttpClient by lazy {
-        AgyBridgeService.instance.client.newBuilder().readTimeout(120, TimeUnit.SECONDS).build()
+        AgyBridgeService.instance.isolatedClient().readTimeout(120, TimeUnit.SECONDS).build()
     }
     private val turnClient: OkHttpClient by lazy {
-        AgyBridgeService.instance.client.newBuilder().readTimeout(TURN_DEADLINE_MS + 2_000, TimeUnit.MILLISECONDS).build()
+        AgyBridgeService.instance.isolatedClient().readTimeout(TURN_DEADLINE_MS + 2_000, TimeUnit.MILLISECONDS).build()
     }
 
     private suspend fun call(request: Request, http: OkHttpClient = client): Result<JsonObject> = withContext(Dispatchers.IO) {

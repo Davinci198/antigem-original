@@ -106,10 +106,10 @@ class OpenCodeBridgeClient(private val bridge: AgyBridgeService = AgyBridgeServi
     private fun url(path: String) = AuthPreferences.currentBridgeHttpUrl.trimEnd('/') + "/api/opencode" + path
 
     /** Cold starts of `opencode serve` can take a while on a phone. */
-    private val client by lazy { bridge.client.newBuilder().readTimeout(75, TimeUnit.SECONDS).build() }
+    private val client by lazy { bridge.isolatedClient().readTimeout(75, TimeUnit.SECONDS).build() }
 
     /** The event stream: OpenCode sends a heartbeat every 15 s, so a minute of silence means the connection is dead. */
-    private val streamClient by lazy { bridge.client.newBuilder().readTimeout(60, TimeUnit.SECONDS).retryOnConnectionFailure(true).build() }
+    private val streamClient by lazy { bridge.isolatedClient().readTimeout(60, TimeUnit.SECONDS).retryOnConnectionFailure(true).build() }
 
     private suspend fun execute(request: Request): String = withContext(Dispatchers.IO) {
         client.newCall(request).execute().use { resp ->

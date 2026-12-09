@@ -43,7 +43,7 @@ class ClaudeBridgeClient(
         call(Request.Builder().url(url(path)).post(body.toRequestBody(jsonType)).build())
 
     /** For calls that run the CLI on the bridge and can outlast the default 30 s read timeout. */
-    private val slowClient by lazy { bridge.client.newBuilder().readTimeout(60, TimeUnit.SECONDS).build() }
+    private val slowClient by lazy { bridge.isolatedClient().readTimeout(60, TimeUnit.SECONDS).build() }
 
     private suspend inline fun <reified T> call(request: Request, http: OkHttpClient = bridge.client): Result<T> = withContext(Dispatchers.IO) {
         runCatching {

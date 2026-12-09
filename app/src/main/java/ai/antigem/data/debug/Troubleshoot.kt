@@ -400,7 +400,7 @@ object Troubleshoot {
         rows += Row(T.portConnect(port.toString()), if (tcpError == null) T.opensIn(ms(System.currentTimeMillis() - t0)) else T.failed(f.tcpError),
             if (tcpError == null) Level.OK else Level.BAD)
 
-        val client = AgyBridgeService.instance.client.newBuilder()
+        val client = AgyBridgeService.instance.isolatedClient()
             .connectTimeout(4, TimeUnit.SECONDS).readTimeout(6, TimeUnit.SECONDS).callTimeout(10, TimeUnit.SECONDS).build()
         f.healthDirect = probe(client, "${f.bridgeUrl}/api/health")
         rows += Row(T.healthCheck, probeText(f.healthDirect!!), if (f.healthDirect!!.ok) Level.OK else Level.BAD)
@@ -491,7 +491,7 @@ object Troubleshoot {
     }
 
     private fun fetchReport(f: Facts): JSONObject? {
-        val client = AgyBridgeService.instance.client.newBuilder()
+        val client = AgyBridgeService.instance.isolatedClient()
             .readTimeout(80, TimeUnit.SECONDS).callTimeout(90, TimeUnit.SECONDS).build()
         val agy = if (AgentKind.AGY in f.agentsOn) 1 else 0
         val (code, body) = get(client, "${f.bridgeUrl}/api/debug/report?agy=$agy&net=1&log=$LOG_LINES")
@@ -652,7 +652,7 @@ object Troubleshoot {
     private suspend fun agentSections(f: Facts): List<Section> = coroutineScope {
         val T = L.settings.troubleshoot
         val reachable = f.healthDirect?.ok == true && f.statusCode == 200
-        val client = AgyBridgeService.instance.client.newBuilder()
+        val client = AgyBridgeService.instance.isolatedClient()
             .readTimeout(30, TimeUnit.SECONDS).callTimeout(35, TimeUnit.SECONDS).build()
         val kinds = listOf(AgentKind.AGY to "/api/agy/cli", AgentKind.CLAUDE to "/api/claude/status",
             AgentKind.OPENCODE to "/api/opencode/status", AgentKind.CODEX to "/api/codex/status", AgentKind.DSH to "/api/dsh/status")

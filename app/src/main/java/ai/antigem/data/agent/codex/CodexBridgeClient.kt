@@ -96,7 +96,7 @@ class CodexBridgeClient(private val bridge: AgyBridgeService = AgyBridgeService.
     private fun url(path: String) = AuthPreferences.currentBridgeHttpUrl.trimEnd('/') + "/api/codex" + path
 
     /** A cold app-server start can take a while on a phone (the bridge waits up to 45 s). */
-    private val client by lazy { bridge.client.newBuilder().readTimeout(150, TimeUnit.SECONDS).build() }
+    private val client by lazy { bridge.isolatedClient().readTimeout(150, TimeUnit.SECONDS).build() }
 
     private suspend fun execute(request: Request): String = withContext(Dispatchers.IO) {
         client.newCall(request).execute().use { resp ->

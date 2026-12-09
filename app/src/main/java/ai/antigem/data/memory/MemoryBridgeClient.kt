@@ -91,7 +91,7 @@ object MemoryBridgeClient {
     private val baseUrl get() = AuthPreferences.currentBridgeHttpUrl.trimEnd('/') + "/api/memory"
     private val client: OkHttpClient get() = AgyBridgeService.instance.client
     private val syncClient: OkHttpClient by lazy {
-        AgyBridgeService.instance.client.newBuilder().writeTimeout(60, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
+        AgyBridgeService.instance.isolatedClient().writeTimeout(60, TimeUnit.SECONDS).readTimeout(60, TimeUnit.SECONDS).build()
     }
 
     private suspend fun call(request: Request, http: OkHttpClient = client): Result<JsonObject> = withContext(Dispatchers.IO) {
