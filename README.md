@@ -179,11 +179,12 @@ The app talks to a local Go server, the bridge, which starts the agents and rela
 
 ## Building from source
 
-**Requirements:** JDK 21, the Android SDK (API 37) and Go 1.26.5 or newer for the bridge. The x86_64 build also needs the Android NDK.
+**Requirements:** JDK 21, the Android SDK (API 37), Android NDK 27.1.12297006 for the Termux terminal library and Go 1.26.5 or newer for the bridge.
 
 ```bash
 git clone https://github.com/antigem/antigem.git
 cd antigem
+git submodule update --init --depth 1 termux-am termux-terminal-emulator
 
 # Build the debug APK, or build and install it on a connected phone
 ./gradlew assembleDebug
