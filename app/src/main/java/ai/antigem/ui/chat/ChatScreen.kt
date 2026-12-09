@@ -293,36 +293,47 @@ private fun ChatFeedItem.messageIdOrNull(): String? = when (this) {
 
 /** A jump to the newest message that stays within reach while the reader is away from the end. */
 @Composable
-private fun ChatJumpButton(
+private fun BoxScope.ChatJumpButton(
     listState: LazyListState,
     isAtBottom: () -> Boolean,
     rowCount: Int,
-    modifier: Modifier,
     onJump: () -> Unit
 ) {
+    val config by ai.antigem.data.preferences.JumpButtonSetting.config.collectAsState()
     val visible = !isAtBottom() && rowCount > 2
     val enterOffset = with(LocalDensity.current) { 8.dp.roundToPx() }
+    val bottomGap = config.bottomOffsetDp.dp
+    val sideGap = config.sideOffsetDp.dp
+    val placementModifier = when (config.position) {
+        ai.antigem.data.preferences.JumpButtonPosition.LEFT ->
+            Modifier.align(Alignment.BottomStart).padding(start = sideGap, bottom = bottomGap)
+        ai.antigem.data.preferences.JumpButtonPosition.CENTER ->
+            Modifier.align(Alignment.BottomCenter).padding(bottom = bottomGap)
+        ai.antigem.data.preferences.JumpButtonPosition.RIGHT ->
+            Modifier.align(Alignment.BottomEnd).padding(end = sideGap, bottom = bottomGap)
+    }
     AnimatedVisibility(
         visible = visible,
         enter = fadeIn(tween(150)) +
             slideInVertically(tween(150), initialOffsetY = { enterOffset }) +
             scaleIn(tween(150), initialScale = 0.94f),
         exit = fadeOut(tween(120)),
-        modifier = modifier
+        modifier = placementModifier
     ) {
         val isScrolling = listState.isScrollInProgress
         val talkBackOn = LocalTalkBackOn.current
+        val shouldDimOnIdle = config.idleDelayMs > 0L && config.idleOpacity < 1f
         var dimmed by remember { mutableStateOf(false) }
-        LaunchedEffect(listState, visible, isScrolling, talkBackOn) {
+        LaunchedEffect(listState, visible, isScrolling, talkBackOn, config.idleDelayMs, shouldDimOnIdle) {
             if (!visible) return@LaunchedEffect
             dimmed = false
-            if (!isScrolling && !talkBackOn) {
-                delay(2_500)
+            if (shouldDimOnIdle && !isScrolling && !talkBackOn) {
+                delay(config.idleDelayMs)
                 dimmed = true
             }
         }
         val buttonAlpha by animateFloatAsState(
-            targetValue = if (dimmed) 0.65f else 1f,
+            targetValue = if (dimmed) config.idleOpacity else 1f,
             animationSpec = tween(if (dimmed) 220 else 90),
             label = "Jump button opacity"
         )
@@ -334,8 +345,7 @@ private fun ChatJumpButton(
                 .clip(CircleShape)
                 .clickable(role = Role.Button) { onJump() },
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceColorAtElevation(6.dp).copy(alpha = 0.9f),
-            shadowElevation = 6.dp,
+            color = MaterialTheme.colorScheme.surfaceColorAtElevation(6.dp).copy(alpha = config.defaultOpacity),
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
         ) {
             Box(
@@ -3128,9 +3138,6 @@ fun ChatScreen(
                         listState = listState,
                         isAtBottom = { isAtBottom },
                         rowCount = feedItems.size,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = 12.dp),
                         onJump = {
                             scope.launch { listState.scrollToItem(feedItems.size) }
                         }
