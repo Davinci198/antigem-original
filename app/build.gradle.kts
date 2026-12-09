@@ -159,6 +159,7 @@ android {
     namespace = "ai.antigem"
     compileSdk = 37
     compileSdkMinor = 1
+    ndkVersion = libs.versions.androidNdk.get()
     defaultConfig {
         applicationId = "ai.antigem"
         minSdk = 24
@@ -354,7 +355,7 @@ dependencies {
   coreLibraryDesugaring("com.android.tools:desugar_jdk_libs_nio:2.1.5")
 
   // Termux Terminal Emulator with Native PTY Support (Terminal View is compiled from source)
-  implementation("com.github.termux.termux-app:terminal-emulator:v0.118.1")
+  implementation(project(":termux-terminal-emulator"))
   implementation("com.google.guava:listenablefuture:1.0")
 
   // Local tests: jUnit, coroutines, Android runner
