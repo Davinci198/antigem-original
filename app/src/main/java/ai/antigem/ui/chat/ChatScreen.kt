@@ -15,6 +15,7 @@ import androidx.core.content.FileProvider
 import androidx.compose.animation.*
 import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -68,6 +69,7 @@ import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.zIndex
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
@@ -289,32 +291,50 @@ private fun ChatFeedItem.messageIdOrNull(): String? = when (this) {
     else -> null
 }
 
-/**
- * The floating "jump to the newest message" button, centered above the input: shown whenever the list is not at its
- * end (as in most chat apps). It reads that flag itself, so while scrolling only the button redraws when it flips.
- */
+/** A jump to the newest message that stays within reach while the reader is away from the end. */
 @Composable
 private fun ChatJumpButton(
+    listState: LazyListState,
     isAtBottom: () -> Boolean,
     rowCount: Int,
     modifier: Modifier,
     onJump: () -> Unit
 ) {
-    androidx.compose.animation.AnimatedVisibility(
-        visible = !isAtBottom() && rowCount > 2,
-        enter = fadeIn() + scaleIn(initialScale = 0.8f),
-        exit = fadeOut() + scaleOut(targetScale = 0.8f),
+    val visible = !isAtBottom() && rowCount > 2
+    val enterOffset = with(LocalDensity.current) { 8.dp.roundToPx() }
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(150)) +
+            slideInVertically(tween(150), initialOffsetY = { enterOffset }) +
+            scaleIn(tween(150), initialScale = 0.94f),
+        exit = fadeOut(tween(120)),
         modifier = modifier
     ) {
+        val isScrolling = listState.isScrollInProgress
+        val talkBackOn = LocalTalkBackOn.current
+        var dimmed by remember { mutableStateOf(false) }
+        LaunchedEffect(listState, visible, isScrolling, talkBackOn) {
+            if (!visible) return@LaunchedEffect
+            dimmed = false
+            if (!isScrolling && !talkBackOn) {
+                delay(2_500)
+                dimmed = true
+            }
+        }
+        val buttonAlpha by animateFloatAsState(
+            targetValue = if (dimmed) 0.65f else 1f,
+            animationSpec = tween(if (dimmed) 220 else 90),
+            label = "Jump button opacity"
+        )
         Surface(
             modifier = Modifier
-                .a11yMinTouchTarget(LocalTalkBackOn.current)
+                .a11yMinTouchTarget(talkBackOn)
                 .size(38.dp)
+                .graphicsLayer { alpha = buttonAlpha }
                 .clip(CircleShape)
                 .clickable(role = Role.Button) { onJump() },
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp,
+            color = MaterialTheme.colorScheme.surfaceColorAtElevation(6.dp).copy(alpha = 0.9f),
             shadowElevation = 6.dp,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f))
         ) {
@@ -3104,9 +3124,8 @@ fun ChatScreen(
                         }
                     }
 
-                    // Floating jump-to-newest button (instant), centered above the input while the list is not at its
-                    // end. It reads that flag itself, so only the button redraws when it flips, not this whole area
                     ChatJumpButton(
+                        listState = listState,
                         isAtBottom = { isAtBottom },
                         rowCount = feedItems.size,
                         modifier = Modifier
