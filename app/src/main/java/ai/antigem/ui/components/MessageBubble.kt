@@ -27,7 +27,6 @@ import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.material.icons.outlined.Refresh
-import androidx.compose.material.icons.outlined.SelectAll
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -331,6 +330,13 @@ fun MessageBubble(
                                     modifier = Modifier.size(15.dp)
                                 )
                             }
+
+                            Spacer(modifier = Modifier.width(4.dp))
+
+                            MessageReadAloudControls(
+                                messageId = message.id,
+                                content = message.content
+                            )
 
                             Spacer(modifier = Modifier.width(4.dp))
 
@@ -816,22 +822,10 @@ fun AssistantMessageFooter(
 
             Spacer(modifier = Modifier.width(4.dp))
 
-            // the whole reply in one selection area (the feed selects one block at a time)
-            var showSelectText by remember { mutableStateOf(false) }
-            IconButton(
-                onClick = { showSelectText = true },
-                modifier = Modifier.a11yMinTouchTarget(LocalTalkBackOn.current).size(28.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.SelectAll,
-                    contentDescription = L.components.messageBubble.selectText,
-                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
-                    modifier = Modifier.size(16.dp)
-                )
-            }
-            if (showSelectText) {
-                SelectTextSheet(content = message.content) { showSelectText = false }
-            }
+            MessageReadAloudControls(
+                messageId = message.id,
+                content = message.content
+            )
 
             if (canRetry) Spacer(modifier = Modifier.width(4.dp))
 

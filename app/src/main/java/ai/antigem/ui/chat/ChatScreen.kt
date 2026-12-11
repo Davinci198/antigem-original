@@ -1112,6 +1112,7 @@ fun ChatScreen(
             inputExpanded = false
             ToolCallExpansionCache.setChat(newKey)
             CodeBlockExpansionCache.setChat(newKey)
+            ai.antigem.data.audio.ChatReadAloud.stop()
         }
     }
     // Keep the open chat's draft in step with the input, after each frame rather than inside the key press
@@ -3355,6 +3356,9 @@ fun ChatScreen(
                         }
                     }
                 }
+
+                // Active Read Aloud Mini-Bar (Pause / Stop / Speed for both full replies and selected text)
+                ai.antigem.ui.components.ChatReadAloudBar(visible = !inputExpanded)
 
                 // Dynamic Bridge / Project / Model Initialization Banner
                 AnimatedVisibility(
