@@ -7,12 +7,26 @@ edit it by hand.
 For what the app can do today, see the [README](README.md) and the [docs](https://antigem.github.io/docs/). The whole
 documentation as one text file, for AI tools: [llms-full.txt](https://antigem.github.io/llms-full.txt).
 
+## 2.0.9-beta.2 (beta) · 2026-12-11
+
+1. Use Read aloud on a chat reply or selected text. Pause, resume, stop, or change the playback speed from 0.5× to 2×
+2. The full-screen reader highlights the current sentence and word as it reads. Tap a sentence to jump to it, skip to the previous or next sentence, or turn auto-scroll off
+3. Uninstall the CLI for Antigravity, Claude Code, Codex, OpenCode, or DeepSeek Harness from that agent's settings to free up storage. AntiGem keeps your chats, settings, and saved logins unless you choose to delete them too
+4. Plain web links in chat are now tappable. Choose AntiGem's built-in browser or your phone's default browser and optionally remember your choice. Change it in Settings → Appearance → Open chat links in
+5. Floating switcher and page overview settings are now in Settings → Appearance → Navigation pills. The switcher has a sparkles icon by default and an optional right-edge handle you can resize and drag up or down
+6. You can long-press the navigation pill to lock or unlock its position, adjust the hold duration, and choose whether to show the lock button in the open panel
+7. Fixed accidental Page Up and Page Down presses when swiping across the terminal's extra keys to the text input page. The sessions drawer now has one Settings button, and you can hide the left-edge marker in Settings → Terminal → Show drawer swipe hint
+8. Antigravity now refreshes its model list and quotas when you switch accounts and clears stale quotas when you sign out
+9. If you skipped Linux setup during onboarding, Antigravity chat now offers to install the bootstrap. On devices without local setup support, it offers a shortcut to Connect to PC
+10. Fixed a startup crash on devices with some versions of Android WebView
+11. Fixed an error when the connection to the agent bridge closed while a request was finishing
+
 ## 2.0.9-beta.1 (beta) · 2026-12-09
 
 1. Jump-to-bottom button (↓) in chats: now sits on the bottom-right by default with a translucent look, gently fades after 1s while you read, brightens again as soon as you scroll, and stays at full contrast with TalkBack on
 2. Customize the jump-to-bottom button in Settings → Appearance → Jump to Bottom Button: set Left, Center or Right, edge distance, height above the input box, background opacity, idle opacity and fade delay with a live preview
 
-## 2.0.8 · 2026-12-09
+## 2.0.8 · 2026-12-11
 
 1. New way of loading chats, made so long chats open fast and can't crash the app by running out of memory: a chat now opens on its newest messages and loads older ones as you scroll up, for every agent (Antigravity, Claude Code, Codex, OpenCode and DeepSeek Harness). Chats you opened recently show at once while they load, and once you are back at the end of a chat its older part is let go again
 2. Big tool outputs in a chat come in shortened, and the full text loads when you open the tool's card. Opening a chat no longer flashes or jumps up and down while it loads
