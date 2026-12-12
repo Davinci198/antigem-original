@@ -2033,7 +2033,7 @@ fun ChatScreen(
             var callbackStatus by remember(targetUrl) { mutableStateOf<String?>(null) }
             var callbackBusy by remember(targetUrl) { mutableStateOf(false) }
             AlertDialog(
-                onDismissRequest = { viewModel.clearPendingLoginUrl() },
+                onDismissRequest = viewModel::cancelAgyLogin,
                 title = {
                     Text(
                         text = L.chat.screen.signInWithBrowser,
@@ -2089,7 +2089,7 @@ fun ChatScreen(
                                 onClick = {
                                     callbackBusy = true
                                     callbackStatus = L.chat.screen.sendingToTheServer
-                                    viewModel.forwardLoginCallback(pastedCallback) { result ->
+                                    viewModel.forwardLoginCallback(targetUrl, pastedCallback) { result ->
                                         callbackBusy = false
                                         result.fold(
                                             {
@@ -2126,7 +2126,7 @@ fun ChatScreen(
                     }
                 },
                 dismissButton = {
-                    TextButton(onClick = { viewModel.clearPendingLoginUrl() }) {
+                    TextButton(onClick = viewModel::cancelAgyLogin) {
                         Text(L.common.cancel)
                     }
                 }
