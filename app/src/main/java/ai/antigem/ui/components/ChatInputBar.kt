@@ -663,7 +663,6 @@ fun ChatInputBar(
 
     Surface(
         modifier = modifier.fillMaxWidth(),
-        // see-through over the theme's wallpaper (TEST, see ThemeExtras); the input card below stays solid
         color = ai.antigem.theme.chatPartBackground()
     ) {
         Column(
@@ -680,12 +679,14 @@ fun ChatInputBar(
             )
 
             // Claude-style unified rounded input card
+            val cardColor = AppColors.card
             Surface(
                 modifier = Modifier
                     .fillMaxWidth()
                     .then(if (expanded) Modifier.weight(1f) else Modifier),
                 shape = RoundedCornerShape(24.dp),
-                color = ai.antigem.theme.AppColors.card,
+                color = if (hasThemeWallpaper()) cardColor.copy(alpha = cardColor.alpha * 0.72f) else cardColor,
+                contentColor = contentColorFor(cardColor),
                 border = BorderStroke(
                     1.dp,
                     if (isDark) Color.White.copy(alpha = 0.08f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.12f)
