@@ -26,20 +26,16 @@
   ],
   "is_critical": false,
   "beta": {
-    "version_code": 163,
-    "version_name": "2.0.9-beta.2",
+    "version_code": 164,
+    "version_name": "2.0.9-beta.3",
     "changelog": [
-      "Use Read aloud on a chat reply or selected text. Pause, resume, stop, or change the playback speed from 0.5× to 2×",
-      "The full-screen reader highlights the current sentence and word as it reads. Tap a sentence to jump to it, skip to the previous or next sentence, or turn auto-scroll off",
-      "Uninstall the CLI for Antigravity, Claude Code, Codex, OpenCode, or DeepSeek Harness from that agent's settings to free up storage. AntiGem keeps your chats, settings, and saved logins unless you choose to delete them too",
-      "Plain web links in chat are now tappable. Choose AntiGem's built-in browser or your phone's default browser and optionally remember your choice. Change it in Settings → Appearance → Open chat links in",
-      "Floating switcher and page overview settings are now in Settings → Appearance → Navigation pills. The switcher has a sparkles icon by default and an optional right-edge handle you can resize and drag up or down",
-      "You can long-press the navigation pill to lock or unlock its position, adjust the hold duration, and choose whether to show the lock button in the open panel",
-      "Fixed accidental Page Up and Page Down presses when swiping across the terminal's extra keys to the text input page. The sessions drawer now has one Settings button, and you can hide the left-edge marker in Settings → Terminal → Show drawer swipe hint",
-      "Antigravity now refreshes its model list and quotas when you switch accounts and clears stale quotas when you sign out",
-      "If you skipped Linux setup during onboarding, Antigravity chat now offers to install the bootstrap. On devices without local setup support, it offers a shortcut to Connect to PC",
-      "Fixed a startup crash on devices with some versions of Android WebView",
-      "Fixed an error when the connection to the agent bridge closed while a request was finishing"
+      "Built-in browser now supports file uploads with the system file picker (single and multiple files, accept-type filtering, and camera capture). Toggle it anytime under File uploads in the browser menu; the menu button now uses a three-line menu icon",
+      "Agent logos now appear in New Chat, Settings, onboarding, and the Sessions drawer (with icon filters), and Jarvis is available in the New Chat agent picker",
+      "Added an optional Disable AGY telemetry uploads setting for Antigravity to block Clearcut uploads on metered connections",
+      "Antigravity sign-in can now be retried cleanly after canceling the browser prompt",
+      "Unsent New Chat drafts are now preserved when switching conversations",
+      "Chat input card is now slightly translucent when a theme wallpaper is active",
+      "Fixed a crash on some devices during beta update initialization"
     ]
   }
 }
