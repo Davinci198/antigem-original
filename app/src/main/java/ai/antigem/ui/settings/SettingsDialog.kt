@@ -5,7 +5,8 @@ import ai.antigem.theme.chatPartBackground
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.ui.input.pointer.pointerInput
 import ai.antigem.ui.components.bouncyVerticalScroll
-import ai.antigem.ui.components.ClaudeAccent
+import ai.antigem.ui.components.AgentLogo
+import ai.antigem.ui.components.accent
 import ai.antigem.ui.components.mergedIntoRow
 import ai.antigem.ui.components.toggleRowSemantics
 import android.Manifest
@@ -62,6 +63,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import ai.antigem.domain.model.AiModel
+import ai.antigem.domain.model.AgentKind
 import ai.antigem.domain.model.ModelQuota
 import ai.antigem.data.preferences.AuthPreferences
 import ai.antigem.data.local.LocalEnvironmentManager
@@ -1279,6 +1281,10 @@ private fun MainSettingsMenu(
     val filePickerOn = remember { ai.antigem.data.files.AntiGemDocumentsProvider.isEnabled(appContext) }
     fun row(section: SettingsSection, icon: ImageVector, tint: Color, value: String? = null, valueColor: Color? = null) =
         SettingsRowItem(icon, tint, section.title, value, valueColor) { onNavigate(section) }
+    fun agentRow(section: SettingsSection, agent: AgentKind, value: String? = null, valueColor: Color? = null) =
+        SettingsRowItem({ modifier -> AgentLogo(agent, modifier) }, agent.accent(), section.title, value, valueColor) {
+            onNavigate(section)
+        }
 
     val (serverValue, serverColor) = when {
         isServerOnline && isBridgeOnline -> L.settings.dialog.online to QuotaGreen
@@ -1387,14 +1393,14 @@ private fun MainSettingsMenu(
                     dshOn -> L.common.deepseekHarness
                     else -> L.common.antigravity
                 }),
-                if (agyOn) row(SettingsSection.ANTIGRAVITY, Icons.Outlined.RocketLaunch, GeminiBlue,
+                if (agyOn) agentRow(SettingsSection.ANTIGRAVITY, AgentKind.AGY,
                     if (activeMcp > 0) "$activeMcp MCP" else null) else null,
-                if (claude != null && claudeOn) row(SettingsSection.CLAUDE, Icons.Outlined.AutoAwesome, ClaudeAccent, claudeValue, claudeColor) else null,
-                if (openCode != null && openCodeOn) row(SettingsSection.OPENCODE, Icons.Outlined.Code, ai.antigem.ui.components.OpenCodeAccent, openCodeState?.label,
+                if (claude != null && claudeOn) agentRow(SettingsSection.CLAUDE, AgentKind.CLAUDE, claudeValue, claudeColor) else null,
+                if (openCode != null && openCodeOn) agentRow(SettingsSection.OPENCODE, AgentKind.OPENCODE, openCodeState?.label,
                     if (openCodeState == ai.antigem.data.agent.opencode.OpenCodeState.READY) QuotaGreen else c.warning) else null,
-                if (codex != null && codexOn) row(SettingsSection.CODEX, Icons.Outlined.Terminal, ai.antigem.ui.components.CodexAccent, codexState?.label,
+                if (codex != null && codexOn) agentRow(SettingsSection.CODEX, AgentKind.CODEX, codexState?.label,
                     if (codexState == ai.antigem.data.agent.codex.CodexState.READY) QuotaGreen else c.warning) else null,
-                if (dsh != null && dshOn) row(SettingsSection.DSH, Icons.Outlined.Terminal, ai.antigem.ui.components.DshAccent, dshState?.label,
+                if (dsh != null && dshOn) agentRow(SettingsSection.DSH, AgentKind.DSH, dshState?.label,
                     if (dshState == ai.antigem.data.agent.dsh.DshState.READY) QuotaGreen else c.warning) else null,
                 if (localOn) row(SettingsSection.LOCAL, Icons.Outlined.Memory, ai.antigem.ui.components.LocalAccent) else null,
                 row(SettingsSection.TEAMS, Icons.Outlined.Groups, c.accentIndigo),

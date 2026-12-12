@@ -143,6 +143,7 @@ import ai.antigem.ui.drawer.ArtifactsDrawerContent
 import androidx.compose.material.icons.outlined.Layers
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import java.io.File
 import kotlinx.coroutines.CancellationException
@@ -1736,6 +1737,26 @@ fun ChatScreen(
         mutableStateListOf<String>()
     }
 
+    val startJarvisChat: (ai.antigem.domain.model.AgentKind?) -> Unit = { agent ->
+        conversationBackStack.clear()
+        val problem = ai.antigem.data.jarvis.JarvisController.startTextChat(agent)
+        if (problem != null) android.widget.Toast.makeText(context, problem, android.widget.Toast.LENGTH_LONG).show()
+        else scope.launch { drawerState.close() }
+    }
+    val showJarvisShortcut = jarvisEnabled && !isJarvisTextChat
+    var showJarvisModeConfirmation by rememberSaveable { mutableStateOf(false) }
+    val newChatAgentPicker: @Composable () -> Unit = {
+        ai.antigem.ui.components.AgentPicker(
+            selected = currentConv?.agent ?: newChatAgent,
+            onSelect = pickAgent,
+            modifier = Modifier.padding(top = 16.dp),
+            agents = enabledAgents,
+            statusColors = agentEntries.associate { it.agent to it.color },
+            statusLabels = agentEntries.associate { it.agent to it.label },
+            onNewJarvisChat = if (showJarvisShortcut) { { showJarvisModeConfirmation = true } } else null
+        )
+    }
+
     /** Opens a chat Jarvis points at (a task of its team) and keeps the way back to the Jarvis chat. */
     // made once (it goes to the Jarvis cards in the list): reads the chat, rows and scroll position when tapped
     val openJarvisLinkedChat: (String) -> Unit = remember(viewModel, conversationBackStack) {
@@ -1923,12 +1944,7 @@ fun ChatScreen(
                 conversations = conversations,
                 jarvisEnabled = jarvisEnabled,
                 jarvisConversations = jarvisConversations,
-                onNewJarvisChat = { agent ->
-                    conversationBackStack.clear()
-                    val problem = ai.antigem.data.jarvis.JarvisController.startTextChat(agent)
-                    if (problem != null) android.widget.Toast.makeText(context, problem, android.widget.Toast.LENGTH_LONG).show()
-                    else scope.launch { drawerState.close() }
-                },
+                onNewJarvisChat = startJarvisChat,
                 enabledAgents = enabledAgents,
                 currentConversationId = currentConv?.id,
                 activeInstances = activeInstances,
@@ -2663,14 +2679,7 @@ fun ChatScreen(
                                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                                     if (isFreshNewChat) {
                                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                            ai.antigem.ui.components.AgentPicker(
-                                                selected = currentConv?.agent ?: newChatAgent,
-                                                onSelect = pickAgent,
-                                                modifier = Modifier.padding(top = 16.dp),
-                                                agents = enabledAgents,
-                                                statusColors = agentEntries.associate { it.agent to it.color },
-                                                statusLabels = agentEntries.associate { it.agent to it.label }
-                                            )
+                                            newChatAgentPicker()
                                             // Teams: this empty chat can be a team member's new chat instead
                                             if (!isInFloatingWindow) ai.antigem.ui.teams.TeamMemberPickerRow(viewModel, Modifier.padding(top = 12.dp))
                                         }
@@ -2679,7 +2688,7 @@ fun ChatScreen(
                             }
                         }
                     } else if (isAgyChat && isServerInitializing && messages.isEmpty()) {
-                        if (isFreshNewChat && enabledAgents.size > 1) {
+                        if (isFreshNewChat && (enabledAgents.size > 1 || showJarvisShortcut)) {
                             // a new chat keeps its agent picker while Antigravity starts (Claude can be picked and used
                             // meanwhile); before, the whole view was replaced and the picker vanished until the hub was up
                             BoxWithConstraints(
@@ -2697,14 +2706,7 @@ fun ChatScreen(
                                     verticalArrangement = ai.antigem.ui.components.CenteredAbovePinnedLast
                                 ) {
                                     ai.antigem.ui.components.EngineWarmingUpView()
-                                    ai.antigem.ui.components.AgentPicker(
-                                        selected = currentConv?.agent ?: newChatAgent,
-                                        onSelect = pickAgent,
-                                        modifier = Modifier.padding(top = 16.dp),
-                                        agents = enabledAgents,
-                                        statusColors = agentEntries.associate { it.agent to it.color },
-                                        statusLabels = agentEntries.associate { it.agent to it.label }
-                                    )
+                                    newChatAgentPicker()
                                 }
                             }
                         } else {
@@ -2902,14 +2904,7 @@ fun ChatScreen(
                                 Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
                                     if (isFreshNewChat) {
                                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                                            ai.antigem.ui.components.AgentPicker(
-                                                selected = currentConv?.agent ?: newChatAgent,
-                                                onSelect = pickAgent,
-                                                modifier = Modifier.padding(top = 16.dp),
-                                                agents = enabledAgents,
-                                                statusColors = agentEntries.associate { it.agent to it.color },
-                                                statusLabels = agentEntries.associate { it.agent to it.label }
-                                            )
+                                            newChatAgentPicker()
                                             // Teams: this empty chat can be a team member's new chat instead
                                             if (!isInFloatingWindow) ai.antigem.ui.teams.TeamMemberPickerRow(viewModel, Modifier.padding(top = 12.dp))
                                         }
@@ -4214,6 +4209,24 @@ fun ChatScreen(
             trackProjectAsk = null
             if (answer != null) scope.launch { ai.antigem.data.checkpoint.ProjectCheckpoints.setDecision(st.path, answer) }
         }
+    }
+
+    if (showJarvisModeConfirmation) {
+        AlertDialog(
+            onDismissRequest = { showJarvisModeConfirmation = false },
+            properties = DialogProperties(dismissOnClickOutside = false),
+            title = { Text(L.chat.screen.startJarvisModeTitle) },
+            text = { Text(L.chat.screen.startJarvisModeMessage(L.chat.screen.newChat)) },
+            confirmButton = {
+                TextButton(onClick = {
+                    showJarvisModeConfirmation = false
+                    startJarvisChat(null)
+                }) { Text(L.common.start) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showJarvisModeConfirmation = false }) { Text(L.common.cancel) }
+            }
+        )
     }
 
     // Confirmation Dialog for Edit / Retry when deleting subsequent output
