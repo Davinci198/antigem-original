@@ -7,6 +7,16 @@ edit it by hand.
 For what the app can do today, see the [README](README.md) and the [docs](https://antigem.github.io/docs/). The whole
 documentation as one text file, for AI tools: [llms-full.txt](https://antigem.github.io/llms-full.txt).
 
+## 2.0.9-beta.3 (beta) · 2026-12-12
+
+1. Built-in browser now supports file uploads with the system file picker (single and multiple files, accept-type filtering, and camera capture). Toggle it anytime under File uploads in the browser menu; the menu button now uses a three-line menu icon
+2. Agent logos now appear in New Chat, Settings, onboarding, and the Sessions drawer (with icon filters), and Jarvis is available in the New Chat agent picker
+3. Added an optional Disable AGY telemetry uploads setting for Antigravity to block Clearcut uploads on metered connections
+4. Antigravity sign-in can now be retried cleanly after canceling the browser prompt
+5. Unsent New Chat drafts are now preserved when switching conversations
+6. Chat input card is now slightly translucent when a theme wallpaper is active
+7. Fixed a crash on some devices during beta update initialization
+
 ## 2.0.9-beta.2 (beta) · 2026-12-11
 
 1. Use Read aloud on a chat reply or selected text. Pause, resume, stop, or change the playback speed from 0.5× to 2×
@@ -26,7 +36,7 @@ documentation as one text file, for AI tools: [llms-full.txt](https://antigem.gi
 1. Jump-to-bottom button (↓) in chats: now sits on the bottom-right by default with a translucent look, gently fades after 1s while you read, brightens again as soon as you scroll, and stays at full contrast with TalkBack on
 2. Customize the jump-to-bottom button in Settings → Appearance → Jump to Bottom Button: set Left, Center or Right, edge distance, height above the input box, background opacity, idle opacity and fade delay with a live preview
 
-## 2.0.8 · 2026-12-11
+## 2.0.8 · 2026-12-12
 
 1. New way of loading chats, made so long chats open fast and can't crash the app by running out of memory: a chat now opens on its newest messages and loads older ones as you scroll up, for every agent (Antigravity, Claude Code, Codex, OpenCode and DeepSeek Harness). Chats you opened recently show at once while they load, and once you are back at the end of a chat its older part is let go again
 2. Big tool outputs in a chat come in shortened, and the full text loads when you open the tool's card. Opening a chat no longer flashes or jumps up and down while it loads
